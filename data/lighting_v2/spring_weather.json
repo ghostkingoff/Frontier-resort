@@ -115,39 +115,59 @@
         "ripple_scale": 1.18
       }
     },
-    "snow": {
+    "snow_fall": {
       "small": {
-        "visual_intensity_scale": 0.65,
-        "particle_amount_scale": 0.5,
-        "particle_scale": 0.8,
-        "fall_speed_scale": 0.85,
-        "ground_growth_scale": 0.5,
-        "ground_melt_scale": 1.4,
-        "surface_coverage_scale": 0.62,
-        "cover_scale_factor": 0.8,
-        "threshold_offset": 0.055
-      },
-      "medium": {
-        "visual_intensity_scale": 0.75,
-        "particle_amount_scale": 1.0,
-        "particle_scale": 1.0,
-        "fall_speed_scale": 1.0,
-        "ground_growth_scale": 0.8,
-        "ground_melt_scale": 1.0,
-        "surface_coverage_scale": 0.82,
-        "cover_scale_factor": 0.95,
-        "threshold_offset": 0.025
-      },
-      "large": {
-        "visual_intensity_scale": 1.0,
         "particle_amount_scale": 1.6,
         "particle_scale": 1.15,
-        "fall_speed_scale": 1.12,
+        "fall_speed_scale": 1.12
+      },
+      "medium": {
+        "particle_amount_scale": 2.35,
+        "particle_scale": 1.3,
+        "fall_speed_scale": 1.18
+      },
+      "large": {
+        "particle_amount_scale": 3.2,
+        "particle_scale": 1.45,
+        "fall_speed_scale": 1.26
+      }
+    },
+    "snow_ground": {
+      "small": {
+        "visual_intensity_scale": 1.0,
         "ground_growth_scale": 2.0,
         "ground_melt_scale": 0.55,
         "surface_coverage_scale": 1.0,
         "cover_scale_factor": 1.3,
-        "threshold_offset": -0.22
+        "threshold_offset": -0.22,
+        "full_coverage": false,
+        "normal_shading_strength": 0.65,
+        "stone_coverage": 0.2,
+        "wall_up_threshold": 0.055
+      },
+      "medium": {
+        "visual_intensity_scale": 1.0,
+        "ground_growth_scale": 2.8,
+        "ground_melt_scale": 0.42,
+        "surface_coverage_scale": 1.18,
+        "cover_scale_factor": 1.5,
+        "threshold_offset": -0.32,
+        "full_coverage": true,
+        "normal_shading_strength": 0.65,
+        "stone_coverage": 0.4,
+        "wall_up_threshold": 0.04
+      },
+      "large": {
+        "visual_intensity_scale": 1.0,
+        "ground_growth_scale": 3.6,
+        "ground_melt_scale": 0.3,
+        "surface_coverage_scale": 1.38,
+        "cover_scale_factor": 1.72,
+        "threshold_offset": -0.42,
+        "full_coverage": true,
+        "normal_shading_strength": 0.0,
+        "stone_coverage": 0.6,
+        "wall_up_threshold": 0.025
       }
     },
     "fog": {

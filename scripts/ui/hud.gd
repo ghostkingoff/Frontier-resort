@@ -26,6 +26,7 @@ var stats_button: Button
 var visitors_button: Button
 var build_panel: PanelContainer
 var build_list: VBoxContainer
+var build_category_expanded: Dictionary = {}
 var notice_label: Label
 var settlement: Control
 var settlement_box: VBoxContainer
@@ -34,6 +35,7 @@ var pause_menu: Control
 var pause_menu_button: Button
 var pan_button: Button
 var build_status: Label
+var water_button: Button
 var _cycle_settled := false
 var _settlement_can_choose := true     # 当天还没做过选择时才显示「休息 / 探索 / 夜晚管理」
 var ui_root: Control
@@ -516,13 +518,19 @@ func _build_menu(root: Control) -> void:
 	lawn_button.tooltip_text = "修剪过的可行走草坪，客人可以行走。"
 	lawn_button.pressed.connect(_on_ground_selected.bind(World.GROUND_LAWN))
 	list.add_child(lawn_button)
+	water_button = _make_button("")
+	water_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	water_button.text = "开凿水地块   %s/格" % GameState.format_money(45)
+	water_button.tooltip_text = "逐格绘制可连通水域。水格不可行走，也不能直接盖建筑。"
+	water_button.pressed.connect(_on_ground_selected.bind(World.GROUND_WATER))
+	list.add_child(water_button)
 	var grass_button := _make_button("")
 	grass_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	grass_button.text = "恢复草地   %s/格" % GameState.format_money(1)
 	grass_button.tooltip_text = "未修剪的草地，客人不会走上去。可以用来撤掉铺错的地面。"
 	grass_button.pressed.connect(_on_ground_selected.bind(World.GROUND_WILD))
 	list.add_child(grass_button)
-	var walk_hint := _make_label("客人只走地砖、石砖地和修剪草坪，记得把店门口连到主路。草地可以铺在建筑占地下面。", 19, Color(0.85, 0.85, 0.9))
+	var walk_hint := _make_label("客人只走地砖、石砖地和修剪草坪，记得把店门口连到主路。水和草地不可通行，建筑不能盖在水面上。", 19, Color(0.85, 0.85, 0.9))
 	walk_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	list.add_child(walk_hint)
 
@@ -537,17 +545,40 @@ func _build_menu(root: Control) -> void:
 
 func _refresh_build_list() -> void:
 	for child in build_list.get_children():
+		build_list.remove_child(child)
 		child.queue_free()
 	for cat_id in DataRegistry.category_order:
 		var cat: Dictionary = DataRegistry.categories[cat_id]
-		var header := _make_label(str(cat.get("name", cat_id)), 26, DataRegistry.get_category_color(cat_id))
-		build_list.add_child(header)
+		var category_box := VBoxContainer.new()
+		category_box.add_theme_constant_override("separation", 4)
+		build_list.add_child(category_box)
+		var expanded := bool(build_category_expanded.get(cat_id, true))
+		var header := _make_button("")
+		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		header.toggle_mode = true
+		header.button_pressed = expanded
+		header.custom_minimum_size = Vector2(0, 48)
+		header.add_theme_font_size_override("font_size", 24)
+		header.add_theme_color_override(
+			"font_color",
+			DataRegistry.get_category_color(cat_id))
+		var category_content := VBoxContainer.new()
+		category_content.add_theme_constant_override("separation", 6)
+		category_content.visible = expanded
+		category_box.add_child(header)
+		category_box.add_child(category_content)
+		header.toggled.connect(_on_build_category_toggled.bind(
+			cat_id,
+			header,
+			category_content))
+		var item_count := 0
 		for id in DataRegistry.building_order:
 			var data: Dictionary = DataRegistry.get_building(id)
 			if str(data.get("category", "")) != str(cat_id):
 				continue
 			if bool(data.get("hidden", false)):
 				continue      # 已淘汰的旧建筑不再显示
+			item_count += 1
 			var b := _make_button("")
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			var unlock_fame := int(data.get("unlock_fame", 0))
@@ -563,7 +594,41 @@ func _refresh_build_list() -> void:
 				int(data.get("spend", 0)),
 			]
 			b.pressed.connect(_on_build_selected.bind(id))
-			build_list.add_child(b)
+			category_content.add_child(b)
+		_update_build_category_header(
+			header,
+			str(cat.get("name", cat_id)),
+			item_count,
+			expanded)
+
+
+func _on_build_category_toggled(
+		expanded: bool,
+		cat_id: String,
+		header: Button,
+		content: VBoxContainer) -> void:
+	build_category_expanded[cat_id] = expanded
+	content.visible = expanded
+	var item_count := content.get_child_count()
+	_update_build_category_header(
+		header,
+		str(DataRegistry.categories.get(
+			cat_id,
+			{}).get("name", cat_id)),
+		item_count,
+		expanded)
+
+
+func _update_build_category_header(
+		header: Button,
+		category_name: String,
+		item_count: int,
+		expanded: bool) -> void:
+	header.text = "%s %s  (%d)" % [
+		"▼" if expanded else "▶",
+		category_name,
+		item_count,
+	]
 
 
 func _build_hint(root: Control) -> void:
@@ -958,6 +1023,8 @@ func _on_ground_selected(kind: String) -> void:
 		ground_name = "草地"
 	elif kind == World.GROUND_STONE_TILE:
 		ground_name = "石砖地"
+	elif kind == World.GROUND_WATER:
+		ground_name = "水地块"
 	show_notice("铺设%s：点击或按住左键刷，右键 / ESC 取消" % ground_name)
 
 

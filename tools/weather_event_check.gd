@@ -577,9 +577,12 @@ func _ready() -> void:
 			var rain_material := material as ShaderMaterial
 			var rain_material_ok := rain_material != null
 			if rain_material_ok:
+				var rain_noise := rain_material.get_shader_parameter(
+					"rain_noise_texture") as Texture2D
 				rain_material_ok = \
-					rain_material.get_shader_parameter(
-						"rain_noise_texture") != null \
+					rain_noise != null \
+					and rain_noise.resource_path.ends_with(
+						"water_channel_runtime/puddle_shape_noise.png") \
 					and rain_material.get_shader_parameter(
 						"water_reflection_texture") != null \
 					and rain_material.get_shader_parameter(
@@ -840,26 +843,61 @@ func _ready() -> void:
 			and float(puddle_medium["scale_factor"]) \
 				< float(puddle_large["scale_factor"]) \
 			and is_equal_approx(float(puddle_medium["intensity_scale"]), 1.0)
-		var snow_small: Dictionary = spring._weather_size_profile(
-			"snow", "small")
-		var snow_medium: Dictionary = spring._weather_size_profile(
-			"snow", "medium")
-		var snow_large: Dictionary = spring._weather_size_profile(
-			"snow", "large")
+		var snow_fall_small: Dictionary = spring._weather_size_profile(
+			"snow_fall", "small")
+		var snow_fall_medium: Dictionary = spring._weather_size_profile(
+			"snow_fall", "medium")
+		var snow_fall_large: Dictionary = spring._weather_size_profile(
+			"snow_fall", "large")
+		var snow_ground_small: Dictionary = spring._weather_size_profile(
+			"snow_ground", "small")
+		var snow_ground_medium: Dictionary = spring._weather_size_profile(
+			"snow_ground", "medium")
+		var snow_ground_large: Dictionary = spring._weather_size_profile(
+			"snow_ground", "large")
 		var snow_profiles_ok: bool = \
-			float(snow_small["particle_amount_scale"]) \
-				< float(snow_medium["particle_amount_scale"]) \
-			and float(snow_medium["particle_amount_scale"]) \
-				< float(snow_large["particle_amount_scale"]) \
-			and float(snow_small["ground_growth_scale"]) \
-				< float(snow_medium["ground_growth_scale"]) \
-			and float(snow_medium["ground_growth_scale"]) \
-				< float(snow_large["ground_growth_scale"]) \
-			and float(snow_small["visual_intensity_scale"]) \
-				< float(snow_medium["visual_intensity_scale"]) \
-			and float(snow_medium["visual_intensity_scale"]) \
-				< float(snow_large["visual_intensity_scale"]) \
-			and float(snow_large["threshold_offset"]) <= -0.2
+			is_equal_approx(
+				float(snow_fall_small["particle_amount_scale"]),
+				1.6) \
+			and float(snow_fall_small["particle_amount_scale"]) \
+				< float(snow_fall_medium["particle_amount_scale"]) \
+			and float(snow_fall_medium["particle_amount_scale"]) \
+				< float(snow_fall_large["particle_amount_scale"]) \
+			and float(snow_ground_small["ground_growth_scale"]) \
+				< float(snow_ground_medium["ground_growth_scale"]) \
+			and float(snow_ground_medium["ground_growth_scale"]) \
+				< float(snow_ground_large["ground_growth_scale"]) \
+			and is_equal_approx(
+				float(snow_ground_small["threshold_offset"]),
+				-0.22) \
+			and float(snow_ground_medium["threshold_offset"]) \
+				< float(snow_ground_small["threshold_offset"]) \
+			and float(snow_ground_large["threshold_offset"]) \
+				< float(snow_ground_medium["threshold_offset"]) \
+			and float(snow_ground_large["surface_coverage_scale"]) \
+				> 1.0 \
+			and not bool(snow_ground_small["full_coverage"]) \
+			and bool(snow_ground_medium["full_coverage"]) \
+			and bool(snow_ground_large["full_coverage"]) \
+			and float(snow_ground_small["normal_shading_strength"]) > 0.0 \
+			and float(snow_ground_medium["normal_shading_strength"]) > 0.0 \
+			and is_zero_approx(float(
+				snow_ground_large["normal_shading_strength"])) \
+			and is_equal_approx(
+				float(snow_ground_small["stone_coverage"]),
+				0.2) \
+			and is_equal_approx(
+				float(snow_ground_medium["stone_coverage"]),
+				0.4) \
+			and is_equal_approx(
+				float(snow_ground_large["stone_coverage"]),
+				0.6) \
+			and float(snow_ground_small["wall_up_threshold"]) \
+				> float(snow_ground_medium["wall_up_threshold"]) \
+			and float(snow_ground_medium["wall_up_threshold"]) \
+				> float(snow_ground_large["wall_up_threshold"]) \
+			and float(snow_ground_small["wall_up_threshold"]) \
+				- float(snow_ground_large["wall_up_threshold"]) <= 0.04
 		var fog_small: Dictionary = spring._weather_size_profile(
 			"fog", "small")
 		var fog_medium: Dictionary = spring._weather_size_profile(
@@ -882,6 +920,27 @@ func _ready() -> void:
 			str(snow_profiles_ok),
 			str(fog_profiles_ok),
 		])
+		var previous_day := GameState.day
+		GameState.day = SeasonCalendar.days_per_season * 3 + 1
+		GameClock.paused = false
+		GameClock.phase = GameClock.Phase.RUNNING
+		WorldWeather.clear_weather_event("snow")
+		spring._snow_cover_amount = 0.0
+		spring._update_snow({}, 5.0)
+		var winter_ground_snow_ok: bool = \
+			SeasonCalendar.current_season_id() == "winter" \
+			and is_equal_approx(
+				float(spring._snow_ground_profile.get(
+					"visual_intensity_scale",
+					0.0)),
+				1.0) \
+			and spring._snow_cover_amount >= 0.99
+		checks.append("冬季常驻小雪地面雪：%s（cover %.2f）" % [
+			str(winter_ground_snow_ok),
+			spring._snow_cover_amount,
+		])
+		GameState.day = previous_day
+		spring._snow_cover_amount = 0.0
 		WorldWeather.trigger_weather_event("snow", "large", 4.0)
 		WorldWeather.set_weather_event_remaining_hours("snow", 1.5)
 		var snow_state: Dictionary = spring._snow_adjusted_light_state(
@@ -926,15 +985,24 @@ func _ready() -> void:
 			str(snow_zoom_stable),
 		])
 		var snow_ground_ok := false
+		var snow_ground_material: ShaderMaterial = null
 		if not spring.ground_materials.is_empty():
-			var snow_ground_material := \
-				spring.ground_materials[0] as ShaderMaterial
+			snow_ground_material = spring.ground_materials[0] as ShaderMaterial
 			snow_ground_ok = snow_ground_material != null \
 				and float(snow_ground_material.get_shader_parameter(
 					"snow_cover_amount")) > 0.95 \
 				and absf(float(snow_ground_material.get_shader_parameter(
-					"snow_cover_y_compression")) - 1.414214) <= 0.0001
+					"snow_cover_y_compression")) - 1.414214) <= 0.0001 \
+				and float(snow_ground_material.get_shader_parameter(
+					"snow_cover_full_coverage")) > 0.5 \
+				and is_zero_approx(float(snow_ground_material.get_shader_parameter(
+					"snow_normal_shading_strength"))) \
+				and float(snow_ground_material.get_shader_parameter(
+					"grass_noise_shadow_strength")) > 0.0
 		var snow_surface_ok := false
+		var snow_roof_material: ShaderMaterial = null
+		var roof_full_coverage_ok := true
+		var roof_normal_disabled_large := true
 		var all_roofs_snow_enabled := true
 		var roof_local_mask_ok := true
 		var roof_local_scale_ok := true
@@ -960,6 +1028,16 @@ func _ready() -> void:
 							0.0)) <= 0.0:
 					all_roofs_snow_enabled = false
 				if str(snow_meta.get("surface_kind", "")) == "roof" \
+						and snow_material != null:
+					snow_roof_material = snow_material
+					if float(snow_material.get_shader_parameter(
+							"snow_cover_full_coverage")) < 0.5:
+						roof_full_coverage_ok = false
+					if not is_zero_approx(float(
+							snow_material.get_shader_parameter(
+								"snow_normal_shading_strength"))):
+						roof_normal_disabled_large = false
+				if str(snow_meta.get("surface_kind", "")) == "roof" \
 						and float(snow_material.get_shader_parameter(
 							"snow_surface_local_uv_mix")) < 0.99:
 					roof_local_mask_ok = false
@@ -975,9 +1053,6 @@ func _ready() -> void:
 						and float(snow_material.get_shader_parameter(
 							"snow_surface_scale")) > 0.0:
 					snow_surface_ok = true
-					break
-			if snow_surface_ok:
-				break
 		checks.append("飘雪粒子、地面积雪与物体顶部积雪：%s｜%s｜%s｜屋顶全覆盖：%s｜屋顶局部遮罩：%s" % [
 			str(snow_particles_ok),
 			str(snow_ground_ok),
@@ -985,6 +1060,162 @@ func _ready() -> void:
 			str(all_roofs_snow_enabled),
 			str(roof_local_mask_ok),
 		])
+		checks.append("大雪地面无噪波全覆盖且不使用法线明暗：%s｜屋顶同规则：%s" % [
+			str(snow_ground_ok),
+			str(roof_full_coverage_ok and roof_normal_disabled_large),
+		])
+		var snow_stone_material := \
+			snow_world.ground_path.material as ShaderMaterial
+		var snow_ice_surface := \
+			snow_world.water_surface_overlay.material as ShaderMaterial
+		var snow_ice_bed := \
+			snow_world.water_overlay.material as ShaderMaterial
+		var ice_snow_disabled: bool = snow_ice_surface != null \
+			and snow_ice_bed != null \
+			and is_zero_approx(float(snow_ice_surface.get_shader_parameter(
+				"snow_cover_enabled"))) \
+			and is_zero_approx(float(snow_ice_bed.get_shader_parameter(
+				"snow_cover_enabled")))
+		checks.append("冰面完全排除通用地面积雪：%s" % [
+			str(ice_snow_disabled)])
+		var lodge_snow_building: Building = null
+		for candidate_building in snow_world.buildings:
+			if candidate_building.id == "lodge_ordinary":
+				lodge_snow_building = candidate_building
+				break
+		var building_ground_material := \
+			lodge_snow_building.ground_face.material as ShaderMaterial \
+				if lodge_snow_building != null \
+				and lodge_snow_building.ground_face != null else null
+		var building_terrain_material := \
+			lodge_snow_building.ground_terrain.material as ShaderMaterial \
+				if lodge_snow_building != null \
+				and lodge_snow_building.ground_terrain != null else null
+		var building_wall_material := \
+			lodge_snow_building.wall_texture.material as ShaderMaterial \
+				if lodge_snow_building != null \
+				and lodge_snow_building.wall_texture != null else null
+		var building_wall_meta: Dictionary = spring.surface_meta.get(
+			building_wall_material,
+			{})
+		var snow_shader_source := FileAccess.get_file_as_string(
+			"res://shaders/lighting_v2/snow_cover.gdshaderinc")
+		var wall_hard_mask_ok: bool = building_wall_material != null \
+			and str(building_wall_meta.get("surface_kind", "")) == "wall" \
+			and is_equal_approx(float(building_wall_material.get_shader_parameter(
+				"snow_wall_hard_mask")), 1.0) \
+			and is_zero_approx(float(building_wall_material.get_shader_parameter(
+				"snow_cover_full_coverage"))) \
+			and snow_shader_source.contains("-surface_normal.y")
+		checks.append("建筑墙面使用法线硬阈值覆雪：%s" % [
+			str(wall_hard_mask_ok)])
+		var stone_tiers_ok := true
+		var building_ground_tiers_ok := building_ground_material != null \
+			and building_terrain_material != null
+		var tier_material_details: Array[String] = []
+		var snow_lamp_state: Dictionary = spring._update_lamp_state(
+			solar_noon_hour)
+		for snow_tier_case in [
+			{"profile": snow_ground_small, "coverage": 0.2},
+			{"profile": snow_ground_medium, "coverage": 0.4},
+			{"profile": snow_ground_large, "coverage": 0.6},
+		]:
+			var tier_profile: Dictionary = snow_tier_case["profile"]
+			var expected_full := 1.0 if bool(
+				tier_profile.get("full_coverage", false)) else 0.0
+			var expected_normal := float(tier_profile.get(
+				"normal_shading_strength",
+				0.0))
+			var expected_stone := float(snow_tier_case["coverage"])
+			var expected_wall_threshold := float(tier_profile.get(
+				"wall_up_threshold",
+				0.04))
+			spring._snow_ground_profile = tier_profile
+			spring._snow_cover_amount = 1.0
+			spring.call(
+				"_update_surface_parameters",
+				snow_state,
+				rain_sun,
+				snow_lamp_state,
+				0.0,
+				solar_noon_hour)
+			var tier_grass := spring.ground_materials[0] as ShaderMaterial
+			var tier_roof := snow_roof_material
+			var grass_full := float(tier_grass.get_shader_parameter(
+				"snow_cover_full_coverage"))
+			var grass_normal := float(tier_grass.get_shader_parameter(
+				"snow_normal_shading_strength"))
+			var roof_full := float(tier_roof.get_shader_parameter(
+				"snow_cover_full_coverage")) \
+				if tier_roof != null else -1.0
+			var roof_normal := float(tier_roof.get_shader_parameter(
+				"snow_normal_shading_strength")) \
+				if tier_roof != null else -1.0
+			var stone_full := float(snow_stone_material.get_shader_parameter(
+				"snow_cover_full_coverage"))
+			var stone_normal := float(snow_stone_material.get_shader_parameter(
+				"snow_normal_shading_strength"))
+			var stone_coverage := float(snow_stone_material.get_shader_parameter(
+				"snow_surface_object_coverage"))
+			var stone_gate := float(snow_stone_material.get_shader_parameter(
+				"snow_surface_top_gate_strength"))
+			var stone_local_uv := float(snow_stone_material.get_shader_parameter(
+				"snow_surface_local_uv_mix"))
+			var building_ground_full := float(
+				building_ground_material.get_shader_parameter(
+					"snow_cover_full_coverage")) \
+					if building_ground_material != null else -1.0
+			var building_ground_normal := float(
+				building_ground_material.get_shader_parameter(
+					"snow_normal_shading_strength")) \
+					if building_ground_material != null else -1.0
+			var building_terrain_full := float(
+				building_terrain_material.get_shader_parameter(
+					"snow_cover_full_coverage")) \
+					if building_terrain_material != null else -1.0
+			var building_terrain_normal := float(
+				building_terrain_material.get_shader_parameter(
+					"snow_normal_shading_strength")) \
+					if building_terrain_material != null else -1.0
+			var wall_hard_mask := float(
+				building_wall_material.get_shader_parameter(
+					"snow_wall_hard_mask")) \
+					if building_wall_material != null else -1.0
+			var wall_threshold := float(
+				building_wall_material.get_shader_parameter(
+					"snow_wall_up_threshold")) \
+					if building_wall_material != null else -1.0
+			var tier_ok := is_equal_approx(grass_full, expected_full) \
+				and is_equal_approx(grass_normal, expected_normal) \
+				and is_equal_approx(roof_full, expected_full) \
+				and is_equal_approx(roof_normal, expected_normal) \
+				and is_zero_approx(stone_full) \
+				and is_zero_approx(stone_normal) \
+				and is_equal_approx(stone_coverage, expected_stone) \
+				and is_equal_approx(stone_gate, 1.0) \
+				and is_equal_approx(stone_local_uv, 1.0)
+			var building_ground_tier_ok := \
+				is_equal_approx(building_ground_full, expected_full) \
+				and is_equal_approx(building_ground_normal, expected_normal) \
+				and is_equal_approx(building_terrain_full, expected_full) \
+				and is_equal_approx(building_terrain_normal, expected_normal) \
+				and is_equal_approx(wall_hard_mask, 1.0) \
+				and is_equal_approx(
+					wall_threshold,
+					expected_wall_threshold)
+			stone_tiers_ok = stone_tiers_ok and tier_ok
+			building_ground_tiers_ok = \
+				building_ground_tiers_ok and building_ground_tier_ok
+			tier_material_details.append("%.1f/%.1f" % [
+				expected_stone,
+				stone_coverage,
+			])
+		checks.append("石砖地沿用树冠局部覆雪：%s（应/实际 %s）" % [
+			str(stone_tiers_ok),
+			", ".join(tier_material_details),
+		])
+		checks.append("建筑装饰地面与地形覆盖层使用普通地面三档覆雪：%s" % [
+			str(building_ground_tiers_ok)])
 		checks.append("专用破碎积雪图：%s｜屋顶局部积雪尺度：%s" % [
 			str(dedicated_snow_texture_ok),
 			str(roof_local_scale_ok),
@@ -1538,6 +1769,16 @@ func _ready() -> void:
 			checks.append("屋顶排除自身地面投影：%s" % [
 				str(bool(roof_material.get_shader_parameter(
 					"ignore_self_projected_shadow")))])
+			var wall_normal_strength := float(
+				wall_material.get_shader_parameter("normal_strength"))
+			var roof_normal_strength := float(
+				roof_material.get_shader_parameter("normal_strength"))
+			checks.append("建筑墙面/屋顶法线强度加深：%s（%.2f / %.2f）" % [
+				str(is_equal_approx(wall_normal_strength, 1.15)
+					and is_equal_approx(roof_normal_strength, 1.15)),
+				wall_normal_strength,
+				roof_normal_strength,
+			])
 			var expected_wall_foot_world_y: float = \
 				wall_building.global_position.y \
 				+ spring._rain_reflection_building_pivot_offset(
@@ -1640,8 +1881,17 @@ func _ready() -> void:
 					"spring_tile.gdshader")
 				and terrain_material.get_shader_parameter(
 					"normal_texture") != null)])
+		checks.append("建筑 ground 地形法线强度加深：%s（%.2f）" % [
+			str(terrain_material != null
+				and is_equal_approx(
+					float(terrain_material.get_shader_parameter(
+						"normal_strength")),
+					1.15)),
+			float(terrain_material.get_shader_parameter(
+				"normal_strength")) if terrain_material != null else -1.0,
+		])
 		var world_node := main.get_node("World")
-		var grass_material := world_node.ground.material as ShaderMaterial
+		var grass_material := world_node.ground_lawn.material as ShaderMaterial
 		var path_material := world_node.ground_path.material as ShaderMaterial
 		var grass_shadow_ok: bool = grass_material != null \
 			and path_material != null \
@@ -1797,7 +2047,7 @@ func _ready() -> void:
 					and is_equal_approx(
 						window_owner_tokens[light_index],
 						lodge_wall_token)
-		checks.append("窗户矩形灯头光 + 无阴影路灯局部光：%s（%d 盏）" % [
+		checks.append("窗户地面光已恢复：%s（%d 盏）" % [
 			str(window_light_ok),
 			window_light_indices.size(),
 		])
@@ -1858,6 +2108,73 @@ func _ready() -> void:
 			str(lodge.window_leak_root != null
 				and lodge.window_leak_root.z_index == 0),
 			str(lamp_z_ok),
+		])
+	var no_interior_window_light := true
+	for building in main.get_node("World").buildings:
+		if building.interior != null \
+				and building.interior.get_node_or_null(
+					"WindowSunProjection") != null:
+			no_interior_window_light = false
+			break
+	var night_lamp_state: Dictionary = spring._update_lamp_state(23.0, 0.0)
+	var has_window_ground_light := false
+	for light in night_lamp_state.get("lights", []):
+		if bool(light.get("window_light", false)):
+			has_window_ground_light = true
+			break
+	checks.append("室内窗户射线已移除、窗户地面光已恢复：%s｜%s" % [
+		str(no_interior_window_light),
+		str(has_window_ground_light),
+	])
+	var lodging_light_building: Building = null
+	for building in main.get_node("World").buildings:
+		if building.is_lodging() \
+				and spring.interior_materials.has(building):
+			lodging_light_building = building
+			break
+	if lodging_light_building != null:
+		var guests_backup: Array = lodging_light_building.guests.duplicate()
+		var visitors_backup: Array = lodging_light_building.visitors.duplicate()
+		var progress_backup := GameClock.progress
+		var phase_backup := GameClock.phase
+		var paused_backup := GameClock.paused
+		lodging_light_building.guests.clear()
+		lodging_light_building.visitors.clear()
+		GameClock.phase = GameClock.Phase.RUNNING
+		GameClock.paused = false
+		GameClock.progress = (12.0 - GameClock.DAY_START_HOUR) / 24.0
+		var light_state: Dictionary = spring._sample_light_state(12.0)
+		spring._update_interior_lighting(light_state)
+		var lodging_material: ShaderMaterial = \
+			spring.interior_materials.get(lodging_light_building)
+		var energy_without_guest := float(lodging_material.get_shader_parameter(
+			"interior_light_energy"))
+		var guest_probe := Node2D.new()
+		lodging_light_building.interior.add_child(guest_probe)
+		lodging_light_building.guests.append(guest_probe)
+		spring._update_interior_lighting(light_state)
+		var energy_with_guest := float(lodging_material.get_shader_parameter(
+			"interior_light_energy"))
+		GameClock.progress = GameClock.SETTLE_PROGRESS
+		spring._update_interior_lighting(light_state)
+		var energy_after_midnight := float(
+			lodging_material.get_shader_parameter(
+				"interior_light_energy"))
+		lodging_light_building.guests.clear()
+		lodging_light_building.guests.append_array(guests_backup)
+		lodging_light_building.visitors.append_array(visitors_backup)
+		guest_probe.queue_free()
+		GameClock.progress = progress_backup
+		GameClock.phase = phase_backup
+		GameClock.paused = paused_backup
+		spring._update_interior_lighting(light_state)
+		checks.append("度假屋整体室内光仅在住客进入后开启且 24 点后关闭：%s（%.2f / %.2f / %.2f）" % [
+			str(is_zero_approx(energy_without_guest)
+				and energy_with_guest > 0.5
+				and is_zero_approx(energy_after_midnight)),
+			energy_without_guest,
+			energy_with_guest,
+			energy_after_midnight,
 		])
 
 	var failed := 0

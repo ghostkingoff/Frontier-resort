@@ -41,6 +41,90 @@ func run() -> void:
 			visible += 1
 	checks.append("建筑表：%d 种（建造菜单显示 %d ｜ 已淘汰 hidden %d）" % [
 		DataRegistry.building_order.size(), visible, hidden])
+	var pine_data: Dictionary = DataRegistry.get_building("landscape_pine")
+	var pine_footprint: Array = pine_data.get("footprint", [])
+	var pine_config_ok: bool = DataRegistry.category_order.has("landscape") \
+		and str(DataRegistry.categories.get("landscape", {}).get(
+			"name", "")) == "景观" \
+		and not pine_data.is_empty() \
+		and pine_footprint.size() == 2 \
+		and int(pine_footprint[0]) == 2 \
+		and int(pine_footprint[1]) == 2 \
+		and int(pine_data.get("cost", 0)) == 100 \
+		and str(pine_data.get("category", "")) == "landscape" \
+		and not bool(pine_data.get("show_label", true)) \
+		and bool(pine_data.get("always_visible", false))
+	checks.append("景观分类与松树配置：%s（%s）" % [
+		str(pine_config_ok),
+		str(pine_data.get("sprite_layers", {}).get("shadow_proxy", "")),
+	])
+	var pine_building: Building = null
+	for candidate in world.buildings:
+		if candidate.id == "landscape_pine":
+			pine_building = candidate
+			break
+	if pine_building != null:
+		var view_backup: int = world.view_mode
+		var pine_visible_all_modes := true
+		for view_mode in [
+			World.ViewMode.ROOF,
+			World.ViewMode.INTERIOR,
+			World.ViewMode.GROUND,
+		]:
+			world.set_view_mode(view_mode)
+			pine_visible_all_modes = pine_visible_all_modes \
+				and pine_building.roof_root != null \
+				and pine_building.roof_root.visible
+		world.set_view_mode(view_backup)
+		var pine_spring := world.get_parent().get_node_or_null(
+			"SpringWorldLighting")
+		var pine_wall_material := pine_building.wall_texture.material \
+			as ShaderMaterial if pine_building.wall_texture != null else null
+		var pine_meta: Dictionary = pine_spring.surface_meta.get(
+			pine_wall_material,
+			{}) if pine_spring != null else {}
+		checks.append("松树建筑三视角可见与树冠雪逻辑：%s｜标签隐藏 %s｜雪类型 %s" % [
+			str(pine_visible_all_modes),
+			str(pine_building.label != null and not pine_building.label.visible),
+			str(pine_meta.get("snow_layer_kind", "")),
+		])
+	var hud_node: Node = world.get_parent().get_node_or_null("HUD")
+	if hud_node != null:
+		hud_node._refresh_build_list()
+		var category_boxes: Array = hud_node.build_list.get_children()
+		var collapsible_ok := category_boxes.size() \
+			== DataRegistry.category_order.size()
+		var landscape_header: Button = null
+		var landscape_content: VBoxContainer = null
+		for category_box in category_boxes:
+			if category_box.get_child_count() < 2:
+				collapsible_ok = false
+				continue
+			var category_header := category_box.get_child(0) as Button
+			var category_content := category_box.get_child(1) as VBoxContainer
+			if category_header == null or category_content == null \
+					or not category_header.toggle_mode \
+					or not category_header.text.begins_with("▼"):
+				collapsible_ok = false
+				continue
+			if category_header.text.contains("景观"):
+				landscape_header = category_header
+				landscape_content = category_content
+		if landscape_header != null and landscape_content != null:
+			landscape_header.button_pressed = false
+			collapsible_ok = collapsible_ok \
+				and not landscape_content.visible \
+				and not bool(hud_node.build_category_expanded.get(
+					"landscape",
+					true))
+			landscape_header.button_pressed = true
+			collapsible_ok = collapsible_ok and landscape_content.visible
+		else:
+			collapsible_ok = false
+		checks.append("建造菜单全部分类可折叠：%s（%d 类）" % [
+			str(collapsible_ok),
+			category_boxes.size(),
+		])
 
 	# 3. 知名度解锁门槛：构造玩家知名度 500，核对门槛判定
 	var fame_before: float = GameState.fame

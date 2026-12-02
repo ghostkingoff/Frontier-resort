@@ -26,7 +26,7 @@
     {
       "index": 1,
       "name": "interior",
-      "flags": 3,
+      "flags": 2,
       "type": 0,
       "child_level": 0,
       "opacity": 255,
@@ -42,7 +42,7 @@
     {
       "index": 2,
       "name": "portal",
-      "flags": 2,
+      "flags": 3,
       "type": 0,
       "child_level": 0,
       "opacity": 255,
@@ -149,7 +149,7 @@
             127.5,
             216.5
           ],
-          "color": "#FF9A3C",
+          "color": "#4FA9FF",
           "pixel_count": 1408
         }
       ]
@@ -173,7 +173,7 @@
     {
       "index": 4,
       "name": "wall",
-      "flags": 3,
+      "flags": 2,
       "type": 0,
       "child_level": 0,
       "opacity": 255,
@@ -189,7 +189,7 @@
     {
       "index": 5,
       "name": "roof",
-      "flags": 3,
+      "flags": 2,
       "type": 0,
       "child_level": 0,
       "opacity": 255,
@@ -406,31 +406,31 @@
       "components": []
     }
   ],
-  "proxy_source": "art/source/buildings/shop_small/ChaoShi1_3DShadowProxy_v2.blend",
-  "proxy_runtime": "art/characters/buildings/shop_small/shadow_proxy.glb",
   "lighting_maps": {
     "roof.png": "8093f3c9ec98157e496677a9aee256536062357a083ded22a52982692723bbf5",
-    "roof_n.png": "da2a2b559cf28f4c3219d9664a414977257383eca4464f0375d41d933b514496",
+    "roof_n.png": "b4cd3b4acbfcbe796675a393e46a1968e9fb2a99267915d982a3c0fe5103e5ef",
     "roof_o.png": "54bb1cb203c96205f948a1d076b7b8eafa69cea46cbc1c208fcfd01f147599b1",
     "roof_s.png": "7a28416decab03dabbae748098e2ad97587479303b65e6c528c589efbe84d733",
     "wall.png": "10d5af86be153f268e553d45c73f7f204f18e6ca999a1a2a1e5bbb540b778f02",
-    "wall_n.png": "59232dbbe317d3e7e241139e4d4c2c37cc89df176925bdb217cd3be11f2ae587",
+    "wall_n.png": "66bd91f79f491368ecc52420b5f72b40a4d2016ba841adaa3b7a010167460a35",
     "wall_o.png": "1813e0fa211c4fb44bedc0215dfd9feffca9e38c2125414f6678be5ce73896b0",
     "wall_s.png": "ef20d8199c14ad42ea8331959e908320dc323b830ef5b0599b7db66ed9c99f3c"
   },
   "source_hashes": {
-    "ChaoShi1.aseprite": "49e4a7f1b22d24d4bef1c9ce82656e18ba9911935c9ce75b54844594655c4fc0",
+    "ChaoShi1.aseprite": "1fd63310abb6ec91155080a312ab068241a336134cea8bb40f6d0e68d87e83b1",
     "ChaoShi1.png": "ef27f6029a31d350845e6c3c7de975daffa0fd369a56223639a2cea161eac578",
     "ChaoShi1_3DShadowProxy_v2.blend": "cdee6e8d0e0cadfbe410aea5ff7f9446262a0d1ff9f4505371f2413ee15eed2a",
-    "ChaoShi1_lighting/roof.png": "8093f3c9ec98157e496677a9aee256536062357a083ded22a52982692723bbf5",
-    "ChaoShi1_lighting/roof_n.png": "da2a2b559cf28f4c3219d9664a414977257383eca4464f0375d41d933b514496",
-    "ChaoShi1_lighting/roof_o.png": "54bb1cb203c96205f948a1d076b7b8eafa69cea46cbc1c208fcfd01f147599b1",
-    "ChaoShi1_lighting/roof_s.png": "7a28416decab03dabbae748098e2ad97587479303b65e6c528c589efbe84d733",
-    "ChaoShi1_lighting/wall.png": "10d5af86be153f268e553d45c73f7f204f18e6ca999a1a2a1e5bbb540b778f02",
-    "ChaoShi1_lighting/wall_n.png": "59232dbbe317d3e7e241139e4d4c2c37cc89df176925bdb217cd3be11f2ae587",
-    "ChaoShi1_lighting/wall_o.png": "1813e0fa211c4fb44bedc0215dfd9feffca9e38c2125414f6678be5ce73896b0",
-    "ChaoShi1_lighting/wall_s.png": "ef20d8199c14ad42ea8331959e908320dc323b830ef5b0599b7db66ed9c99f3c"
+    "小型超市/roof.png": "8093f3c9ec98157e496677a9aee256536062357a083ded22a52982692723bbf5",
+    "小型超市/roof_n.png": "b4cd3b4acbfcbe796675a393e46a1968e9fb2a99267915d982a3c0fe5103e5ef",
+    "小型超市/roof_o.png": "54bb1cb203c96205f948a1d076b7b8eafa69cea46cbc1c208fcfd01f147599b1",
+    "小型超市/roof_s.png": "7a28416decab03dabbae748098e2ad97587479303b65e6c528c589efbe84d733",
+    "小型超市/wall.png": "10d5af86be153f268e553d45c73f7f204f18e6ca999a1a2a1e5bbb540b778f02",
+    "小型超市/wall_n.png": "66bd91f79f491368ecc52420b5f72b40a4d2016ba841adaa3b7a010167460a35",
+    "小型超市/wall_o.png": "1813e0fa211c4fb44bedc0215dfd9feffca9e38c2125414f6678be5ce73896b0",
+    "小型超市/wall_s.png": "ef20d8199c14ad42ea8331959e908320dc323b830ef5b0599b7db66ed9c99f3c"
   },
+  "proxy_source": "art/source/buildings/shop_small/ChaoShi1_3DShadowProxy_v2.blend",
+  "proxy_runtime": "art/characters/buildings/shop_small/shadow_proxy.glb",
   "proxy_metadata": {
     "source_blend": "art/source/buildings/shop_small/ChaoShi1_3DShadowProxy_v2.blend",
     "proxy_file": "art/characters/buildings/shop_small/shadow_proxy.glb",

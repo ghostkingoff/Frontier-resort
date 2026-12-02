@@ -225,6 +225,18 @@ func _prepare() -> void:
 				shop.footprint.x * 16.0,
 				shop.footprint.y * 24.0)
 		return
+	if focus_kind == "landscape_pine":
+		var pine_building: Building = null
+		for building in world.buildings:
+			if building.id == "landscape_pine":
+				pine_building = building
+				break
+		if pine_building != null:
+			camera.zoom = Vector2(2.4, 2.4)
+			camera.position = pine_building.global_position + Vector2(
+				pine_building.footprint.x * 16.0,
+				pine_building.footprint.y * 16.0 - 40.0)
+		return
 	var lodge: Building = null
 	for building in world.buildings:
 		if building.id == "lodge_ordinary":
@@ -303,12 +315,20 @@ func _trigger_capture_weather_event(
 		if spring_lighting != null:
 			var snow_visual := WorldWeather.weather_event_visual_strength(
 				"snow")
-			var snow_profile := spring_lighting._active_weather_size_profile(
-				"snow")
+			var snow_fall_profile := \
+				spring_lighting._active_visual_size_profile(
+					"snow",
+					"snow_fall")
+			var snow_ground_profile := \
+				spring_lighting._active_visual_size_profile(
+					"snow",
+					"snow_ground")
 			var snow_cover := snow_visual \
 				* spring_lighting._weather_profile_value(
-				snow_profile,
+				snow_ground_profile,
 				"visual_intensity_scale")
+			spring_lighting._snow_fall_profile = snow_fall_profile
+			spring_lighting._snow_ground_profile = snow_ground_profile
 			spring_lighting._snow_visual_strength = snow_visual
 			spring_lighting._snow_cover_amount = snow_cover
 

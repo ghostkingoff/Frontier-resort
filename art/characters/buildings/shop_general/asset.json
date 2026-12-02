@@ -264,15 +264,13 @@
       "components": []
     }
   ],
-  "proxy_source": "art/source/buildings/shop_general/Build1_3DShadowProxy.blend",
-  "proxy_runtime": "art/characters/buildings/shop_general/shadow_proxy.glb",
   "lighting_maps": {
     "roof.png": "746c01dbcea179c7aa05e32faab770da167b38116cf5b67d6b054bd922dca306",
-    "roof_n.png": "714ee81c0a26a23ecb033931eacbc590dd58b240c590e582eacbf7d353a1b235",
+    "roof_n.png": "45e7440bc3b8fa0b2ba378658268a1051aca1a2d85e1c686c1f476a022bd5b96",
     "roof_o.png": "06336c3d0b9060ccd2ed00aa451b4a6da6c4f3c5e46f68acafa9c1a889318c78",
     "roof_s.png": "c3012aa8be8c42417368cd040a6c189da2b0b1697a09f00e6cf41c5e1de5bd5d",
     "wall.png": "06db369bcc9fc91a95f461e04844eed1ac0148195cfaa9a01e1666fa52e06d1a",
-    "wall_n.png": "2504b3e8b3c8ef53ec25603401cb79cd3d878caf6a44948ec49df585bec25f0f",
+    "wall_n.png": "477469bfec99088e4894a3e034e8581ba9611a16b99a382dde645f8ea1ff739e",
     "wall_o.png": "92d0513df405fcaac5508933bb2541a6156d04ce580f9ae8c9cb31e312087464",
     "wall_s.png": "6b3f39c2d997ff53f5e4f5dd20bb3e3bbbd4d074739d1f5834c8f9f3adb23d95"
   },
@@ -280,15 +278,17 @@
     "build1.aseprite": "248fa49c7cc5ea5c62524c12796f0a0bc6c0417beb4508fd2ce6852b1c3e2415",
     "build1.png": "87bb56d280042b8be012c280e345f75c31c82cee86b356e4d49cf092621e2349",
     "Build1_3DShadowProxy.blend": "e988527a5980278e39d7e8c0755d64c92bb29e72f48b55f2331f8cbaa57f8bc9",
-    "build1_lighting/roof.png": "746c01dbcea179c7aa05e32faab770da167b38116cf5b67d6b054bd922dca306",
-    "build1_lighting/roof_n.png": "714ee81c0a26a23ecb033931eacbc590dd58b240c590e582eacbf7d353a1b235",
-    "build1_lighting/roof_o.png": "06336c3d0b9060ccd2ed00aa451b4a6da6c4f3c5e46f68acafa9c1a889318c78",
-    "build1_lighting/roof_s.png": "c3012aa8be8c42417368cd040a6c189da2b0b1697a09f00e6cf41c5e1de5bd5d",
-    "build1_lighting/wall.png": "06db369bcc9fc91a95f461e04844eed1ac0148195cfaa9a01e1666fa52e06d1a",
-    "build1_lighting/wall_n.png": "2504b3e8b3c8ef53ec25603401cb79cd3d878caf6a44948ec49df585bec25f0f",
-    "build1_lighting/wall_o.png": "92d0513df405fcaac5508933bb2541a6156d04ce580f9ae8c9cb31e312087464",
-    "build1_lighting/wall_s.png": "6b3f39c2d997ff53f5e4f5dd20bb3e3bbbd4d074739d1f5834c8f9f3adb23d95"
+    "小商店/roof.png": "746c01dbcea179c7aa05e32faab770da167b38116cf5b67d6b054bd922dca306",
+    "小商店/roof_n.png": "45e7440bc3b8fa0b2ba378658268a1051aca1a2d85e1c686c1f476a022bd5b96",
+    "小商店/roof_o.png": "06336c3d0b9060ccd2ed00aa451b4a6da6c4f3c5e46f68acafa9c1a889318c78",
+    "小商店/roof_s.png": "c3012aa8be8c42417368cd040a6c189da2b0b1697a09f00e6cf41c5e1de5bd5d",
+    "小商店/wall.png": "06db369bcc9fc91a95f461e04844eed1ac0148195cfaa9a01e1666fa52e06d1a",
+    "小商店/wall_n.png": "477469bfec99088e4894a3e034e8581ba9611a16b99a382dde645f8ea1ff739e",
+    "小商店/wall_o.png": "92d0513df405fcaac5508933bb2541a6156d04ce580f9ae8c9cb31e312087464",
+    "小商店/wall_s.png": "6b3f39c2d997ff53f5e4f5dd20bb3e3bbbd4d074739d1f5834c8f9f3adb23d95"
   },
+  "proxy_source": "art/source/buildings/shop_general/Build1_3DShadowProxy.blend",
+  "proxy_runtime": "art/characters/buildings/shop_general/shadow_proxy.glb",
   "proxy_metadata": {
     "source_blend": "art/source/buildings/shop_general/Build1_3DShadowProxy.blend",
     "proxy_file": "art/characters/buildings/shop_general/shadow_proxy.glb",

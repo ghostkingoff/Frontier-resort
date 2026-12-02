@@ -97,7 +97,11 @@ func _build_ghost(data: Dictionary) -> void:
 	var layered_cfg: Dictionary = data.get("sprite_layers", {})
 	if not layered_cfg.is_empty():
 		var origin_arr: Array = layered_cfg.get("origin", [0, 0])
-		var ghost_path := str(layered_cfg.get("roof", layered_cfg.get("ground", "")))
+		var ghost_path := str(layered_cfg.get(
+			"roof",
+			layered_cfg.get(
+				"ground",
+				layered_cfg.get("wall", ""))))
 		_ghost = Sprite2D.new()
 		if ghost_path != "" and ResourceLoader.exists(ghost_path):
 			_ghost.texture = load(ghost_path)
@@ -132,7 +136,8 @@ func _build_ground_ghost(kind: String) -> void:
 	_ghost.region_rect = Rect2(int(coords[0]) * 32, int(coords[1]) * 32, 32, 32)
 	_ghost.centered = false
 	_ghost.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_ghost.modulate = Color(1, 1, 1, 0.6)
+	_ghost.modulate = Color(0.36, 0.56, 1.0, 0.72) \
+		if kind == World.GROUND_WATER else Color(1, 1, 1, 0.6)
 	add_child(_ghost)
 
 
@@ -161,7 +166,12 @@ func _process(_delta: float) -> void:
 		_ghost.position = world.cell_to_world(_cell)
 		valid = world.can_paint_ground(_cell, paint_kind) \
 			and GameState.can_afford(ground_cost(paint_kind))
-		_ghost.modulate = Color(0.6, 1.0, 0.6, 0.55) if valid else Color(1.0, 0.5, 0.5, 0.5)
+		if paint_kind == World.GROUND_WATER:
+			_ghost.modulate = Color(0.38, 0.62, 1.0, 0.72) \
+				if valid else Color(1.0, 0.5, 0.5, 0.5)
+		else:
+			_ghost.modulate = Color(0.6, 1.0, 0.6, 0.55) \
+				if valid else Color(1.0, 0.5, 0.5, 0.5)
 		if valid and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			_paint_cell(_cell)
 		return
@@ -292,7 +302,8 @@ func _update_demolish_marker() -> void:
 		_marker.size = Vector2(World.CELL, World.CELL)
 		_marker.color = Color(1.0, 0.25, 0.25, 0.28)
 		_marker_label.visible = true
-		_marker_label.text = "拆除地砖 → 荒地"
+		_marker_label.text = "排干水域，恢复原地块" \
+			if world.is_water_cell(_cell) else "拆除地砖 → 荒地"
 		_marker_label.position = world.cell_to_world(_cell) + Vector2(0, -36)
 		return
 	var rect_pos: Vector2 = world.cell_to_world(b.cell)
@@ -311,6 +322,8 @@ func _update_demolish_marker() -> void:
 func _can_remove_ground(cell: Vector2i) -> bool:
 	if world.is_wall(cell):
 		return false
+	if world.is_water_cell(cell):
+		return true
 	var kind: String = world.ground_type(cell)
 	return kind != World.GROUND_WASTELAND
 
@@ -318,6 +331,8 @@ func _can_remove_ground(cell: Vector2i) -> bool:
 func _demolish_drag_at(cell: Vector2i) -> void:
 	_demolish_drag_cell = cell
 	if world.building_at(cell) != null or not _can_remove_ground(cell):
+		return
+	if world.clear_water_cell(cell):
 		return
 	world.set_ground(cell, World.GROUND_WASTELAND)
 
@@ -328,8 +343,11 @@ func _handle_demolish_click(cell: Vector2i = Vector2i(-9999, -9999)) -> void:
 	if b == null:
 		if not _can_remove_ground(_cell):
 			return
+		var drained: bool = world.is_water_cell(_cell)
 		_demolish_drag_at(_cell)
-		GameState.notice.emit("已拆除地砖，恢复为荒地")
+		GameState.notice.emit(
+			"已排干水域，恢复原地块" if drained \
+				else "已拆除地砖，恢复为荒地")
 		_update_demolish_marker()
 		return
 	if not b.can_demolish_directly():

@@ -1,0 +1,40 @@
+{
+  "asset_id": "food_dessert",
+  "interior_light_groups": {
+    "default": {
+      "inherit_building_hours": true
+    }
+  },
+  "portals": [
+    {
+      "id": "front_window_left",
+      "type": "window",
+      "marker_center_local": [20.5, 24.0],
+      "width_px": 26.0,
+      "height_px": 11.0,
+      "interior_light_group": "default",
+      "sun_transmission": 0.72,
+      "leak_strength": 1.0
+    },
+    {
+      "id": "front_glass_door",
+      "type": "glass_door",
+      "marker_center_local": [48.0, 38.5],
+      "width_px": 27.0,
+      "height_px": 38.0,
+      "interior_light_group": "default",
+      "sun_transmission": 0.58,
+      "leak_strength": 0.75
+    },
+    {
+      "id": "front_window_right",
+      "type": "window",
+      "marker_center_local": [75.0, 24.0],
+      "width_px": 25.0,
+      "height_px": 11.0,
+      "interior_light_group": "default",
+      "sun_transmission": 0.72,
+      "leak_strength": 1.0
+    }
+  ]
+}

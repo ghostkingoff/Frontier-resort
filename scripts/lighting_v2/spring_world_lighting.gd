@@ -22,11 +22,29 @@ const LAMP_HEAD_GLOW_SHADER := preload(
 	"res://shaders/lighting_v2/lamp_head_glow.gdshader")
 const WINDOW_EMISSION_SHADER := preload(
 	"res://shaders/lighting_v2/spring_window_emission.gdshader")
-const INTERIOR_PORTAL_SHADER := preload(
-	"res://shaders/lighting_v2/spring_interior_portal.gdshader")
 const CONFIG_PATH := "res://data/lighting_v2/spring_clear.json"
 const WEATHER_NOISE_TEXTURE := preload(
 	"res://art/generated/lighting_v2/fog_density.png")
+const PUDDLE_SHAPE_NOISE_TEXTURE := preload(
+	"res://art/generated/water_channel_runtime/puddle_shape_noise.png")
+const WATER_HIGHLIGHT_NOISE_TEXTURE := preload(
+	"res://art/generated/water_channel_runtime/water_highlight_flipbook.png")
+const WATER_REFLECTION_NOISE_TEXTURE := preload(
+	"res://art/generated/water_channel_runtime/water_reflection_noise.png")
+const WATER_FILL_MASK_TEXTURE := preload(
+	"res://art/generated/water_channel_runtime/water_fill_mask_atlas.png")
+const WATER_STATIC_ICE_TEXTURE := preload(
+	"res://art/generated/water_channel_runtime/ice_surface_cracked.png")
+const BUILDABLE_WATER_SURFACE_ALPHA := 1.0
+const BUILDABLE_WATER_SURFACE_MAX_ALPHA := 0.8
+const BUILDABLE_WATER_REFLECTION_DISTORTION := 0.022
+const BUILDABLE_WATER_WAVE_STRENGTH := 0.13
+const BUILDABLE_WATER_HIGHLIGHT_FADE_STRENGTH := 0.18
+const BUILDABLE_WATER_HIGHLIGHT_RADIUS_PX := 320.0
+const BUILDABLE_WATER_HIGHLIGHT_FINE_RADIUS_PX := 145.0
+const BUILDABLE_WATER_REFLECTION_RADIUS_PX := 640.0
+const BUILDABLE_WATER_HIGHLIGHT_FRAME_GRID := Vector2(4.0, 4.0)
+const BUILDABLE_WATER_HIGHLIGHT_MORPH_RATE := 10.0
 const SNOW_COVER_TEXTURE := preload(
 	"res://art/generated/lighting_v2/snow_coverage.png")
 const WINDOW_TEXTURE_SIZE := 64
@@ -37,6 +55,7 @@ const MAX_LOCAL_LIGHTS := 32
 const PLAYER_SHADOW_PROXY_PATH := \
 	"res://art/characters/player/star2a/shadow_proxy.glb"
 const PLAYER_SHADOW_HEIGHT_PX := 44.0
+const BUILDING_NORMAL_STRENGTH := 1.15
 const WINDOW_HEAD_OPACITY := 0.15
 const WINDOW_HEAD_BRIGHTNESS := 0.4
 const LAMP_HEAD_OPACITY := 0.12
@@ -111,10 +130,14 @@ var street_lamp_occlusion_layers: Dictionary = {}
 var building_batch_active := false
 var _fog_time := 0.0
 var _rain_time := 0.0
+var _water_time := 0.0
 var _rain_visual_strength := 0.0
 var _rain_puddle_strength := 0.0
 var _rain_puddle_was_raining := false
 var _rain_puddle_linger_remaining_hours := 0.0
+var _reflection_effects_were_active := false
+var _rain_size_id := ""
+var _puddle_size_id := ""
 var _rain_size_profile: Dictionary = {}
 var _puddle_size_profile: Dictionary = {}
 var _rain_particle_amount := -1
@@ -123,7 +146,9 @@ var _rain_puddle_layout_day := -1
 var _rain_puddle_layout_offset := Vector2.ZERO
 var _snow_visual_strength := 0.0
 var _snow_cover_amount := 0.0
-var _snow_size_profile: Dictionary = {}
+var _snow_size_id := ""
+var _snow_fall_profile: Dictionary = {}
+var _snow_ground_profile: Dictionary = {}
 var _snow_particle_amount_max_scale := 1.0
 var _snow_cover_layout_day := -1
 var _snow_cover_layout_offset := Vector2.ZERO
@@ -335,13 +360,7 @@ func _create_shadow_rig() -> void:
 
 
 func _setup_ground_materials() -> void:
-	var grass_wild := _make_tile_material(
-		"res://art/characters/ground/grass_wild/normal.png",
-		"res://art/characters/ground/grass_wild/specular.png",
-		"res://art/characters/ground/grass_wild/occlusion.png",
-		1.10,
-		0.28,
-		0.84)
+	var grass_field := world.get("grass_field") as GrassField
 	var grass_trimmed := _make_tile_material(
 		"res://art/characters/ground/grass_trimmed/normal.png",
 		"res://art/characters/ground/grass_trimmed/specular.png",
@@ -363,21 +382,52 @@ func _setup_ground_materials() -> void:
 		0.4,
 		0.1,
 		0.4)
+	var water_bed := _make_tile_material(
+		"res://art/characters/ground/tiles/stone_normal.png",
+		"res://art/characters/ground/tiles/stone_specular.png",
+		"res://art/characters/ground/tiles/stone_occlusion.png",
+		0.72,
+		0.66,
+		0.24)
+	var water_surface := _make_tile_material_from_textures(
+		neutral_normal,
+		neutral_specular,
+		neutral_occlusion,
+		0.08,
+		0.72,
+		0.0)
+	water_surface.set_meta("buildable_water_overlay", true)
+	water_surface.set_meta("buildable_water_surface_only", true)
+	_set_buildable_water_parameters(water_surface)
+	surface_meta[grass_trimmed] = {"snow_layer_kind": "ground"}
+	surface_meta[fallback] = {"snow_layer_kind": "ground"}
+	surface_meta[stone] = {
+		"snow_layer_kind": "stone",
+		"snow_surface_top_gate_strength": 1.0,
+		"snow_surface_local_uv_mix": 1.0,
+		"snow_surface_uv_size_px": 512.0,
+	}
+	surface_meta[water_bed] = {"snow_layer_kind": "none"}
+	surface_meta[water_surface] = {"snow_layer_kind": "none"}
 	var grass_shadow_strength := float(config.get(
 		"grass_noise_shadow",
 		{}).get("strength", 0.20))
-	grass_wild.set_shader_parameter(
-		"grass_noise_shadow_strength",
-		grass_shadow_strength)
 	grass_trimmed.set_shader_parameter(
 		"grass_noise_shadow_strength",
 		grass_shadow_strength)
 	stone.set_shader_parameter("grass_noise_shadow_strength", 0.0)
 	fallback.set_shader_parameter("grass_noise_shadow_strength", 0.0)
-	world.ground.material = grass_wild
 	world.ground_lawn.material = grass_trimmed
 	world.ground_path.material = stone
 	world.ground_misc.material = fallback
+	world.water_overlay.material = water_bed
+	world.water_surface_overlay.material = water_surface
+	if grass_field != null:
+		for material in grass_field.get_surface_materials():
+			if material == null:
+				continue
+			surface_materials.append(material)
+			surface_meta[material] = {"snow_layer_kind": "ground"}
 
 
 func _make_tile_material(
@@ -425,6 +475,7 @@ func _make_tile_material_from_textures(
 	material.set_shader_parameter("normal_strength", normal_amount)
 	material.set_shader_parameter("specular_strength", specular_amount)
 	material.set_shader_parameter("occlusion_strength", occlusion_amount)
+	_set_buildable_water_parameters(material)
 	ground_materials.append(material)
 	return material
 
@@ -572,7 +623,7 @@ func _create_snow_layer() -> void:
 		"snow_particle_amount",
 		320))
 	_snow_particle_amount_max_scale = maxf(_weather_size_max_scale(
-		"snow",
+		"snow_fall",
 		"particle_amount_scale"), 0.1)
 	snow_particles.amount = maxi(
 		int(round(float(snow_particle_base)
@@ -864,7 +915,6 @@ func _make_rain_ring_texture() -> ImageTexture:
 
 func _configure_rain_reflection_layers() -> void:
 	for layer in [
-		world.ground,
 		world.ground_lawn,
 		world.ground_path,
 		world.ground_misc,
@@ -1257,14 +1307,31 @@ func _setup_building(building: Building) -> void:
 	var materials: Array[ShaderMaterial] = []
 	var layers: Dictionary = building.data.get("sprite_layers", {})
 	if building.wall_texture != null:
+		var lighting_kind := str(building.data.get("lighting_kind", ""))
+		var is_pine := lighting_kind == "pine"
 		var wall_material := _make_building_surface_material(
 			building,
 			layers,
 			"wall",
-			true)
+			not is_pine)
+		if is_pine:
+			wall_material.set_shader_parameter("normal_strength", 0.86)
+			wall_material.set_shader_parameter("specular_strength", 0.2)
+			wall_material.set_shader_parameter("occlusion_strength", 0.78)
+			surface_meta[wall_material] = {
+				"building": building,
+				"is_building_surface": true,
+				"is_wall": false,
+				"surface_kind": "tree",
+				"snow_layer_kind": "tree",
+				"snow_surface_scale": 1.0,
+				"snow_surface_top_gate_strength": 1.0,
+				"snow_surface_local_uv_mix": 1.0,
+				"snow_surface_uv_size_px": 512.0,
+			}
 		building.wall_texture.material = wall_material
 		materials.append(wall_material)
-	if building.roof_texture != null:
+	if building.roof_texture != null and building.roof_texture.texture != null:
 		var roof_material := _make_building_surface_material(
 			building,
 			layers,
@@ -1272,6 +1339,12 @@ func _setup_building(building: Building) -> void:
 			false)
 		building.roof_texture.material = roof_material
 		materials.append(roof_material)
+	if building.ground_face != null and building.ground_face.texture != null:
+		var ground_material := _make_building_ground_face_material(
+			building,
+			layers)
+		building.ground_face.material = ground_material
+		materials.append(ground_material)
 
 	if layers.is_empty():
 		for node in [
@@ -1285,13 +1358,14 @@ func _setup_building(building: Building) -> void:
 				(node as Sprite2D).material = fallback
 				materials.append(fallback)
 
-	if building.interior_texture != null:
+	if building.interior_texture != null \
+			and building.interior_texture.texture != null:
 		var interior := _make_fallback_surface_material()
 		building.interior_texture.material = interior
 		materials.append(interior)
 		interior_materials[building] = interior
 	if building.ground_terrain != null:
-		var terrain_material := _make_terrain_ground_material(layers)
+		var terrain_material := _make_terrain_ground_material(building, layers)
 		building.ground_terrain.material = terrain_material
 		ground_materials.append(terrain_material)
 		materials.append(terrain_material)
@@ -1301,20 +1375,54 @@ func _setup_building(building: Building) -> void:
 	_setup_window_effects(building, layers)
 
 
-func _make_terrain_ground_material(layers: Dictionary) -> ShaderMaterial:
+func _make_building_ground_face_material(
+		building: Building,
+		layers: Dictionary) -> ShaderMaterial:
 	var normal_path := str(layers.get("ground_normal", ""))
 	var specular_path := str(layers.get("ground_specular", ""))
 	var occlusion_path := str(layers.get("ground_occlusion", ""))
-	return _make_tile_material_from_textures(
+	var material := _make_tile_material_from_textures(
 		load(normal_path) if normal_path != "" \
 			and ResourceLoader.exists(normal_path) else neutral_normal,
 		load(specular_path) if specular_path != "" \
 			and ResourceLoader.exists(specular_path) else neutral_specular,
 		load(occlusion_path) if occlusion_path != "" \
 			and ResourceLoader.exists(occlusion_path) else neutral_occlusion,
-		1.10,
+		BUILDING_NORMAL_STRENGTH,
 		0.28,
 		0.84)
+	surface_meta[material] = {
+		"building": building,
+		"is_building_surface": true,
+		"surface_kind": "ground_face",
+		"snow_layer_kind": "ground",
+	}
+	return material
+
+
+func _make_terrain_ground_material(
+		building: Building,
+		layers: Dictionary) -> ShaderMaterial:
+	var normal_path := str(layers.get("ground_normal", ""))
+	var specular_path := str(layers.get("ground_specular", ""))
+	var occlusion_path := str(layers.get("ground_occlusion", ""))
+	var material := _make_tile_material_from_textures(
+		load(normal_path) if normal_path != "" \
+			and ResourceLoader.exists(normal_path) else neutral_normal,
+		load(specular_path) if specular_path != "" \
+			and ResourceLoader.exists(specular_path) else neutral_specular,
+		load(occlusion_path) if occlusion_path != "" \
+			and ResourceLoader.exists(occlusion_path) else neutral_occlusion,
+		BUILDING_NORMAL_STRENGTH,
+		0.28,
+		0.84)
+	surface_meta[material] = {
+		"building": building,
+		"is_building_surface": true,
+		"surface_kind": "ground_terrain",
+		"snow_layer_kind": "ground",
+	}
+	return material
 
 
 func _make_building_surface_material(
@@ -1335,7 +1443,7 @@ func _make_building_surface_material(
 			"apply_wall_facing_gate": false,
 			"surface_kind": prefix,
 			"snow_surface_scale": 1.0 if prefix == "roof" else (
-				0.18 if fallback_is_wall else 0.0),
+				1.0 if fallback_is_wall else 0.0),
 			"snow_surface_top_gate_strength": (
 				1.0 if fallback_is_wall else 0.0),
 			"snow_surface_local_uv_mix": 1.0 if (
@@ -1363,7 +1471,7 @@ func _make_building_surface_material(
 		receives_projection,
 		foot_y / maxf(canvas_height, 1.0),
 		canvas_height,
-		0.88,
+		BUILDING_NORMAL_STRENGTH,
 		0.3,
 		0.72)
 	var facing_array: Array = layers.get("wall_facing_normal", [0.0, 1.0])
@@ -1413,7 +1521,7 @@ func _make_building_surface_material(
 		"apply_wall_facing_gate": apply_gate,
 		"surface_kind": prefix,
 		"snow_surface_scale": 1.0 if prefix == "roof" else (
-			0.18 if is_wall else 0.0),
+			1.0 if is_wall else 0.0),
 		"snow_surface_top_gate_strength": 1.0 if is_wall else 0.0,
 		"snow_surface_local_uv_mix": 1.0 if (
 			prefix == "roof" or is_wall) else 0.0,
@@ -1860,39 +1968,6 @@ func _setup_window_effects(building: Building, layers: Dictionary) -> void:
 			emission_materials.append(material)
 			emission_portals.append(portal)
 
-	var interior_overlay: Sprite2D = null
-	var interior_material: ShaderMaterial = null
-	if building.interior_texture != null and building.interior_texture.texture != null:
-		interior_overlay = Sprite2D.new()
-		interior_overlay.name = "WindowSunProjection"
-		interior_overlay.texture = building.interior_texture.texture
-		interior_overlay.centered = false
-		interior_overlay.position = building.interior_texture.position
-		interior_overlay.offset = building.interior_texture.offset
-		interior_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		interior_overlay.z_index = 1
-		interior_material = ShaderMaterial.new()
-		interior_material.shader = INTERIOR_PORTAL_SHADER
-		var canvas: Array = layers.get("canvas", [256, 256])
-		interior_material.set_shader_parameter(
-			"canvas_size_px",
-			Vector2(float(canvas[0]), float(canvas[1])))
-		var walk_mask_path := str(layers.get("walk_mask", ""))
-		interior_material.set_shader_parameter(
-			"floor_mask_texture",
-			load(walk_mask_path) if walk_mask_path != "" \
-				and ResourceLoader.exists(walk_mask_path) \
-				else neutral_occlusion)
-		interior_material.set_shader_parameter(
-			"portal_color", Color("#ffe1ae"))
-		interior_material.set_shader_parameter(
-			"portal_softness_px", 7.0)
-		interior_material.set_shader_parameter(
-			"softness_growth", 0.18)
-		interior_material.set_shader_parameter("portal_energy", 0.0)
-		interior_overlay.material = interior_material
-		building.interior.add_child(interior_overlay)
-
 	portal_entries[building] = {
 		"portals": source_portals,
 		"origin": layers.get("origin", [0, 0]),
@@ -1900,8 +1975,6 @@ func _setup_window_effects(building: Building, layers: Dictionary) -> void:
 		"emission_materials": emission_materials,
 		"emission_portals": emission_portals,
 		"window_light_energy": window_energy_coefficient,
-		"interior_overlay": interior_overlay,
-		"interior_material": interior_material,
 	}
 
 
@@ -1913,9 +1986,6 @@ func _update_window_effects(
 	var night_factor := 1.0 - smoothstep(0.03, 0.35, sun_energy)
 	var window_light_energy := float(
 		_window_lamp_light_style()["head_energy"])
-	var ray := Vector2(-sun_screen.x, -sun_screen.y)
-	if ray.length_squared() > 0.0001:
-		ray = ray.normalized()
 	for building_key in portal_entries.keys():
 		var building := building_key as Building
 		var entry: Dictionary = portal_entries.get(building, {})
@@ -1938,50 +2008,6 @@ func _update_window_effects(
 				"emission_energy", energy * window_light_energy)
 			sprite.visible = energy > 0.005
 
-		var overlay := entry.get("interior_overlay") as Sprite2D
-		var overlay_material := entry.get("interior_material") as ShaderMaterial
-		if overlay == null or overlay_material == null:
-			continue
-		var portal_length := clampf(
-			42.0 * Vector2(sun_screen.x, sun_screen.y).length()
-				/ maxf(sun_screen.z, 0.12),
-			24.0,
-			180.0)
-		overlay_material.set_shader_parameter(
-			"sun_ray_direction",
-			ray if ray.length_squared() > 0.0001 else Vector2(0.0, 1.0))
-		overlay_material.set_shader_parameter(
-			"portal_length_px", portal_length)
-		overlay_material.set_shader_parameter(
-			"portal_energy",
-			clampf(sun_energy * 0.42, 0.0, 1.0))
-		var origin_array: Array = entry.get("origin", [0, 0])
-		var origin := Vector2(
-			float(origin_array[0]),
-			float(origin_array[1]))
-		var portals: Array = entry.get("portals", [])
-		_set_portal_param(overlay_material, "portal_a", portals, 0, origin)
-		_set_portal_param(overlay_material, "portal_b", portals, 1, origin)
-		overlay.visible = sun_energy > 0.01
-
-
-func _set_portal_param(
-		material: ShaderMaterial,
-		parameter: String,
-		portals: Array,
-		index: int,
-		origin: Vector2) -> void:
-	if index >= portals.size():
-		material.set_shader_parameter(parameter, Vector4.ZERO)
-		return
-	var portal: Dictionary = portals[index]
-	var center_array: Array = portal.get("marker_center_local", [0.0, 0.0])
-	var center := Vector2(float(center_array[0]), float(center_array[1])) + origin
-	material.set_shader_parameter(parameter, Vector4(
-		center.x,
-		center.y,
-		float(portal.get("width_px", 0.0)),
-		1.0))
 
 
 func _update_lamp_state(hour: float, sun_energy: float = -1.0) -> Dictionary:
@@ -2077,11 +2103,11 @@ func _update_lamp_state(hour: float, sun_energy: float = -1.0) -> Dictionary:
 				default_lamp.get("shadow_range_px", 360.0))),
 			"lamp_proxy_cull_mask": lamp_cull_mask,
 		})
-	var local_candidates := candidates.duplicate()
-	local_candidates.append_array(_collect_window_light_candidates(
+	candidates.append_array(_collect_window_light_candidates(
 		hour,
 		sun_energy,
 		reference))
+	var local_candidates := candidates.duplicate()
 	local_candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a["distance"]) < float(b["distance"]))
 	if local_candidates.is_empty():
@@ -2108,6 +2134,8 @@ func _update_lamp_state(hour: float, sun_energy: float = -1.0) -> Dictionary:
 	var zone_candidates: Dictionary = {}
 	var zone_pixels := float(SHADOW_REGION_CELLS * 32)
 	for candidate in candidates:
+		if bool(candidate.get("window_light", false)):
+			continue
 		var position: Vector2 = candidate["position"]
 		var radius := float(candidate["range"])
 		var min_zone := Vector2i(
@@ -2282,6 +2310,7 @@ func _update_surface_parameters(
 		delta: float,
 		hour: float) -> void:
 	_grass_noise_shadow_time += _fog_time_delta(delta)
+	_water_time += _fog_time_delta(delta)
 	var viewport_size := Vector2(get_viewport().get_visible_rect().size)
 	for material in ground_materials:
 		if material == null or not is_instance_valid(material):
@@ -2294,6 +2323,7 @@ func _update_surface_parameters(
 			viewport_size,
 			hour)
 		_set_rain_material_parameters(material)
+		_set_buildable_water_parameters(material)
 	for material in surface_materials:
 		if material == null or not is_instance_valid(material):
 			continue
@@ -2444,7 +2474,7 @@ func _building_shadow_world_rect(building: Building) -> Vector4:
 
 
 func _update_interior_lighting(state: Dictionary) -> void:
-	var hour := GameClock.hour_of_day()
+	var continuous_hour := GameClock.current_hour()
 	for building_key in interior_materials.keys().duplicate():
 		if not is_instance_valid(building_key):
 			interior_materials.erase(building_key)
@@ -2457,16 +2487,19 @@ func _update_interior_lighting(state: Dictionary) -> void:
 		var center := building.global_position + Vector2(
 			building.footprint.x * 32.0 * 0.5,
 			building.footprint.y * 32.0 * 0.5)
-		var open_energy := 0.95 if building.is_open_at(hour) else 0.14
+		var light_enabled := building.interior_light_enabled(continuous_hour)
+		var open_energy := 0.95 if light_enabled else 0.0
 		material.set_shader_parameter(
-			"sun_energy", float(state["sun_energy"]) * 0.08)
+			"sun_energy",
+			float(state["sun_energy"]) * (0.08 if light_enabled else 0.015))
 		material.set_shader_parameter(
-			"sky_energy", float(state["sky_energy"]) * 0.42)
+			"sky_energy",
+			float(state["sky_energy"]) * (0.42 if light_enabled else 0.10))
 		material.set_shader_parameter(
 			"interior_light_color", Color("#ffd39a"))
 		material.set_shader_parameter(
 			"interior_light_energy",
-			0.58 if building.is_open_at(hour) else 0.08)
+			0.58 if light_enabled else 0.0)
 		_set_local_light_arrays(material, [{
 			"position": center,
 			"height": 34.0,
@@ -2568,25 +2601,54 @@ func _set_material_parameters(
 		"grass_noise_shadow_softness",
 		float(grass_shadow.get("softness", 0.28)))
 	var snow_meta: Dictionary = surface_meta.get(material, {})
+	var snow_layer_kind := str(snow_meta.get("snow_layer_kind", ""))
+	var surface_kind := str(snow_meta.get("surface_kind", ""))
+	var is_ground_snow := snow_layer_kind == "ground"
+	var is_stone_snow := snow_layer_kind == "stone"
+	var is_roof_snow := surface_kind == "roof"
+	var is_wall_snow := surface_kind == "wall"
+	var uses_ground_profile := is_ground_snow or is_roof_snow
+	var profile_full_coverage := bool(_snow_ground_profile.get(
+		"full_coverage",
+		false))
+	var profile_normal_shading := float(_snow_ground_profile.get(
+		"normal_shading_strength",
+		0.0))
+	var profile_stone_coverage := float(_snow_ground_profile.get(
+		"stone_coverage",
+		0.0))
+	var profile_wall_threshold := float(_snow_ground_profile.get(
+		"wall_up_threshold",
+		0.04))
 	var snow_surface_scale := float(snow_meta.get(
 		"snow_surface_scale",
-		0.0)) * float(WorldWeather.config.get(
+		0.0))
+	if uses_ground_profile or is_stone_snow:
+		snow_surface_scale = 1.0
+	else:
+		snow_surface_scale *= float(WorldWeather.config.get(
 			"snow_object_coverage_scale",
 			0.82)) * _weather_profile_value(
-				_snow_size_profile,
+				_snow_ground_profile,
 				"surface_coverage_scale")
 	material.set_shader_parameter(
 		"snow_cover_noise_texture",
 		SNOW_COVER_TEXTURE)
 	material.set_shader_parameter(
+		"snow_cover_enabled",
+		0.0 if snow_layer_kind == "none" else 1.0)
+	material.set_shader_parameter(
 		"snow_cover_amount",
 		_snow_cover_amount)
+	material.set_shader_parameter(
+		"snow_cover_full_coverage",
+		1.0 if uses_ground_profile and profile_full_coverage else 0.0)
 	material.set_shader_parameter(
 		"snow_cover_threshold",
 		float(WorldWeather.config.get(
 			"snow_cover_threshold",
 			0.50)) + _weather_profile_value(
-				_snow_size_profile,
+				_snow_ground_profile,
 				"threshold_offset",
 				0.0))
 	material.set_shader_parameter(
@@ -2599,7 +2661,7 @@ func _set_material_parameters(
 		float(WorldWeather.config.get(
 			"snow_cover_scale_px",
 			1800.0)) * _weather_profile_value(
-				_snow_size_profile,
+				_snow_ground_profile,
 				"cover_scale_factor"))
 	material.set_shader_parameter(
 		"snow_cover_offset_px",
@@ -2639,6 +2701,18 @@ func _set_material_parameters(
 		float(snow_meta.get(
 			"snow_surface_uv_size_px",
 			1024.0)))
+	material.set_shader_parameter(
+		"snow_surface_object_coverage",
+		profile_stone_coverage if is_stone_snow else -1.0)
+	material.set_shader_parameter(
+		"snow_normal_shading_strength",
+		profile_normal_shading if uses_ground_profile else 0.0)
+	material.set_shader_parameter(
+		"snow_wall_hard_mask",
+		1.0 if is_wall_snow else 0.0)
+	material.set_shader_parameter(
+		"snow_wall_up_threshold",
+		profile_wall_threshold)
 	material.set_shader_parameter("debug_mode", debug_mode)
 
 
@@ -2935,6 +3009,17 @@ func _active_weather_size_profile(type_id: String) -> Dictionary:
 		str(event.get("size", "medium")))
 
 
+func _active_visual_size_profile(
+		event_type: String,
+		profile_type: String) -> Dictionary:
+	var event := WorldWeather.get_active_weather_event(event_type)
+	if event.is_empty():
+		return {}
+	return _weather_size_profile(
+		profile_type,
+		str(event.get("size", "medium")))
+
+
 func _weather_profile_value(
 		profile: Dictionary,
 		key: String,
@@ -3170,10 +3255,82 @@ func _refresh_cloud_shadow_layout() -> void:
 		PI * 0.25 + float(direction_index) * PI * 0.5)
 
 
+func weather_visual_state_to_dict() -> Dictionary:
+	# 天气事件本体由 WorldWeather 保存；这里只保存事件淡出后仍会残留的视觉状态。
+	return {
+		"version": 1,
+		"rain_visual_strength": _rain_visual_strength,
+		"rain_puddle_strength": _rain_puddle_strength,
+		"rain_puddle_was_raining": _rain_puddle_was_raining,
+		"rain_puddle_linger_remaining_hours":
+			_rain_puddle_linger_remaining_hours,
+		"rain_size": _rain_size_id,
+		"puddle_size": _puddle_size_id,
+		"snow_visual_strength": _snow_visual_strength,
+		"snow_cover_amount": _snow_cover_amount,
+		"snow_size": _snow_size_id,
+	}
+
+
+func apply_weather_visual_state(saved: Dictionary) -> void:
+	var has_saved_state := not saved.is_empty()
+	_rain_visual_strength = clampf(
+		float(saved.get("rain_visual_strength", 0.0))
+			if has_saved_state else 0.0,
+		0.0,
+		1.0)
+	_rain_puddle_strength = clampf(
+		float(saved.get("rain_puddle_strength", 0.0))
+			if has_saved_state else 0.0,
+		0.0,
+		1.0)
+	_rain_puddle_was_raining = bool(saved.get(
+		"rain_puddle_was_raining",
+		false)) if has_saved_state else false
+	_rain_puddle_linger_remaining_hours = maxf(
+		float(saved.get(
+			"rain_puddle_linger_remaining_hours",
+			0.0)) if has_saved_state else 0.0,
+		0.0)
+	_snow_visual_strength = clampf(
+		float(saved.get("snow_visual_strength", 0.0))
+			if has_saved_state else 0.0,
+		0.0,
+		1.0)
+	_snow_cover_amount = clampf(
+		float(saved.get("snow_cover_amount", 0.0))
+			if has_saved_state else 0.0,
+		0.0,
+		1.0)
+	_rain_size_id = str(saved.get("rain_size", "")) \
+		if has_saved_state else ""
+	_puddle_size_id = str(saved.get("puddle_size", "")) \
+		if has_saved_state else ""
+	_snow_size_id = str(saved.get("snow_size", "")) \
+		if has_saved_state else ""
+	_rain_size_profile = _weather_size_profile(
+		"rain",
+		_rain_size_id) if _rain_size_id != "" else {}
+	_puddle_size_profile = _weather_size_profile(
+		"puddle",
+		_puddle_size_id) if _puddle_size_id != "" else {}
+	_snow_fall_profile = _weather_size_profile(
+		"snow_fall",
+		_snow_size_id) if _snow_size_id != "" else {}
+	_snow_ground_profile = _weather_size_profile(
+		"snow_ground",
+		_snow_size_id) if _snow_size_id != "" else {}
+	_rain_particle_amount = -1
+	_rain_effects_were_active = false
+	_rain_reflection_refresh_elapsed = 0.0
+
+
 func _update_rain_visual_strength(delta: float) -> void:
 	var active_rain_profile := _active_weather_size_profile("rain")
 	if not active_rain_profile.is_empty():
 		_rain_size_profile = active_rain_profile
+		var active_rain := WorldWeather.get_active_weather_event("rain")
+		_rain_size_id = str(active_rain.get("size", "medium"))
 		_puddle_size_profile = _active_weather_size_profile("puddle")
 	var target := WorldWeather.weather_event_visual_strength("rain")
 	var speed := 2.4 if target > _rain_visual_strength else 4.0
@@ -3191,6 +3348,7 @@ func _update_rain_puddle_strength(game_hours_delta: float) -> void:
 		_puddle_size_profile = _weather_size_profile(
 			"puddle",
 			str(event.get("size", "medium")))
+		_puddle_size_id = str(event.get("size", "medium"))
 		_rain_puddle_was_raining = true
 		_rain_puddle_linger_remaining_hours = maxf(
 			float(weather_config.get("rain_puddle_linger_hours", 3.0)),
@@ -3262,14 +3420,39 @@ func _update_rain_puddle_strength(game_hours_delta: float) -> void:
 
 func _update_snow(state: Dictionary, delta: float) -> void:
 	_refresh_snow_cover_layout()
-	var active_snow_profile := _active_weather_size_profile("snow")
-	if not active_snow_profile.is_empty():
-		_snow_size_profile = active_snow_profile
+	var active_snow_fall_profile := _active_visual_size_profile(
+		"snow",
+		"snow_fall")
+	var active_snow_ground_profile := _active_visual_size_profile(
+		"snow",
+		"snow_ground")
+	if not active_snow_fall_profile.is_empty():
+		_snow_fall_profile = active_snow_fall_profile
+	if not active_snow_ground_profile.is_empty():
+		_snow_ground_profile = active_snow_ground_profile
+	if not active_snow_fall_profile.is_empty() \
+			or not active_snow_ground_profile.is_empty():
+		var active_snow := WorldWeather.get_active_weather_event("snow")
+		_snow_size_id = str(active_snow.get("size", "medium"))
 	var particle_target := WorldWeather.weather_event_visual_strength(
 		"snow")
-	var cover_target := particle_target * _weather_profile_value(
-			_snow_size_profile,
+	var winter_base_ground_profile := _weather_size_profile(
+		"snow_ground",
+		"small")
+	var winter_base_ground_target := 0.0
+	if SeasonCalendar.current_season_id() == "winter":
+		winter_base_ground_target = _weather_profile_value(
+			winter_base_ground_profile,
+			"visual_intensity_scale",
+			1.0)
+		if active_snow_ground_profile.is_empty():
+			_snow_ground_profile = winter_base_ground_profile
+	var event_cover_target := particle_target * _weather_profile_value(
+			_snow_ground_profile,
 			"visual_intensity_scale")
+	var cover_target := maxf(
+		event_cover_target,
+		winter_base_ground_target)
 	var particle_speed := 2.2 if particle_target > _snow_visual_strength \
 		else 1.2
 	var effect_delta := _fog_time_delta(delta)
@@ -3280,12 +3463,12 @@ func _update_snow(state: Dictionary, delta: float) -> void:
 	var cover_speed := float(WorldWeather.config.get(
 		"snow_ground_growth_speed",
 		0.22)) * _weather_profile_value(
-			_snow_size_profile,
+			_snow_ground_profile,
 			"ground_growth_scale") \
 			if cover_target > _snow_cover_amount else float(
 			WorldWeather.config.get("snow_ground_melt_speed", 0.055)) \
 			* _weather_profile_value(
-				_snow_size_profile,
+				_snow_ground_profile,
 				"ground_melt_scale")
 	_snow_cover_amount = move_toward(
 		_snow_cover_amount,
@@ -3312,12 +3495,12 @@ func _update_snow(state: Dictionary, delta: float) -> void:
 	var wind_speed := float(WorldWeather.config.get(
 		"snow_wind_px_per_second",
 		18.0)) * _weather_profile_value(
-			_snow_size_profile,
+			_snow_fall_profile,
 			"fall_speed_scale")
 	var fall_speed := maxf(float(WorldWeather.config.get(
 		"snow_fall_speed",
 		68.0)) * _weather_profile_value(
-			_snow_size_profile,
+			_snow_fall_profile,
 			"fall_speed_scale"), 1.0)
 	var wind_ratio := wind_speed / fall_speed
 	snow_particles.position = camera_origin
@@ -3332,13 +3515,13 @@ func _update_snow(state: Dictionary, delta: float) -> void:
 	snow_particles.amount_ratio = clampf(
 		(0.15 + _snow_visual_strength * 0.85)
 			* _weather_profile_value(
-				_snow_size_profile,
+				_snow_fall_profile,
 				"particle_amount_scale")
 			/ _snow_particle_amount_max_scale,
 		0.0,
 		1.0)
 	var snow_particle_scale := _weather_profile_value(
-		_snow_size_profile,
+		_snow_fall_profile,
 		"particle_scale") * inverse_screen_zoom
 	snow_process_material.scale_min = 0.55 * snow_particle_scale
 	snow_process_material.scale_max = 1.15 * snow_particle_scale
@@ -3497,7 +3680,7 @@ func _snow_adjusted_light_state(source: Dictionary) -> Dictionary:
 	if event.is_empty() or source.is_empty():
 		return source
 	var size_profile := _weather_size_profile(
-		"snow",
+		"snow_ground",
 		str(event.get("size", "medium")))
 	var strength := WorldWeather.weather_event_envelope("snow") \
 		* _weather_profile_value(
@@ -3749,10 +3932,20 @@ func _update_rain_reflection_and_ripples(
 		return
 	var rain_active := _rain_visual_strength > 0.001
 	var puddle_active := _rain_puddle_strength > 0.001
+	var winter_ice_active := world != null \
+		and world.has_method("is_winter_ice_enabled") \
+		and bool(world.call("is_winter_ice_enabled"))
+	var water_active := world != null \
+		and int(world.get("water_cell_count")) > 0 \
+		and not winter_ice_active
+	var reflection_active := puddle_active or water_active
 	var starting := rain_active and not _rain_effects_were_active
+	var reflection_starting := reflection_active \
+		and not _reflection_effects_were_active
 	_rain_effects_were_active = rain_active
+	_reflection_effects_were_active = reflection_active
 	rain_reflection_viewport.render_target_update_mode = \
-		SubViewport.UPDATE_ALWAYS if puddle_active \
+		SubViewport.UPDATE_ALWAYS if reflection_active \
 		else SubViewport.UPDATE_DISABLED
 	rain_ripple_viewport.render_target_update_mode = \
 		SubViewport.UPDATE_ALWAYS if rain_active \
@@ -3773,10 +3966,10 @@ func _update_rain_reflection_and_ripples(
 				4.0)
 		else:
 			rain_ripple_particles.speed_scale = 0.0
-	if not puddle_active:
+	if not reflection_active:
 		return
 	_rain_reflection_refresh_elapsed += maxf(delta, 0.0)
-	if starting or _rain_reflection_refresh_elapsed >= 0.25:
+	if reflection_starting or _rain_reflection_refresh_elapsed >= 0.25:
 		_rain_reflection_refresh_elapsed = 0.0
 		_refresh_rain_reflection_sources()
 		_sync_rain_reflection_proxies(true)
@@ -3850,7 +4043,9 @@ func _update_rain_reflection_and_ripples(
 
 func _set_rain_material_parameters(material: ShaderMaterial) -> void:
 	var weather_config: Dictionary = WorldWeather.config
-	material.set_shader_parameter("rain_noise_texture", WEATHER_NOISE_TEXTURE)
+	material.set_shader_parameter(
+		"rain_noise_texture",
+		PUDDLE_SHAPE_NOISE_TEXTURE)
 	material.set_shader_parameter(
 		"water_reflection_texture",
 		rain_reflection_viewport.get_texture())
@@ -3918,6 +4113,95 @@ func _set_rain_material_parameters(material: ShaderMaterial) -> void:
 		"rain_ripple_uv_strength",
 		float(weather_config.get("rain_ripple_uv_strength", 0.018))
 			* _rain_visual_strength)
+
+
+func _set_buildable_water_parameters(material: ShaderMaterial) -> void:
+	if world == null or material == null:
+		return
+	var field_texture := world.get(
+		"water_field_texture") as Texture2D
+	var cell_count := int(world.get("water_cell_count"))
+	var is_overlay := bool(material.get_meta(
+		"buildable_water_overlay",
+		false))
+	var is_surface_only := bool(material.get_meta(
+		"buildable_water_surface_only",
+		false))
+	var winter_ice_active := world.has_method("is_winter_ice_enabled") \
+		and bool(world.call("is_winter_ice_enabled"))
+	var grid_value: Variant = world.get("grid_size")
+	var grid: Vector2i = grid_value if grid_value is Vector2i \
+		else Vector2i(128, 80)
+	material.set_shader_parameter(
+		"buildable_water_field_texture",
+		field_texture)
+	material.set_shader_parameter(
+		"buildable_water_highlight_texture",
+		WATER_HIGHLIGHT_NOISE_TEXTURE)
+	material.set_shader_parameter(
+		"buildable_water_reflection_noise_texture",
+		WATER_REFLECTION_NOISE_TEXTURE)
+	material.set_shader_parameter(
+		"buildable_water_fill_mask_texture",
+		WATER_FILL_MASK_TEXTURE)
+	material.set_shader_parameter(
+		"buildable_water_static_ice_texture",
+		WATER_STATIC_ICE_TEXTURE)
+	material.set_shader_parameter(
+		"buildable_water_static_ice",
+		1.0 if is_surface_only and winter_ice_active else 0.0)
+	material.set_shader_parameter(
+		"buildable_water_static_ice_size_px",
+		Vector2(WATER_STATIC_ICE_TEXTURE.get_size()))
+	material.set_shader_parameter(
+		"buildable_water_surface_only",
+		1.0 if is_surface_only else 0.0)
+	material.set_shader_parameter(
+		"buildable_water_surface_alpha",
+		BUILDABLE_WATER_SURFACE_ALPHA)
+	material.set_shader_parameter(
+		"water_surface_max_alpha",
+		BUILDABLE_WATER_SURFACE_MAX_ALPHA)
+	material.set_shader_parameter(
+		"buildable_water_reflection_distortion",
+		BUILDABLE_WATER_REFLECTION_DISTORTION)
+	material.set_shader_parameter(
+		"buildable_water_wave_strength",
+		BUILDABLE_WATER_WAVE_STRENGTH)
+	material.set_shader_parameter(
+		"buildable_water_highlight_fade_strength",
+		BUILDABLE_WATER_HIGHLIGHT_FADE_STRENGTH)
+	material.set_shader_parameter(
+		"buildable_water_highlight_radius_px",
+		BUILDABLE_WATER_HIGHLIGHT_RADIUS_PX)
+	material.set_shader_parameter(
+		"buildable_water_highlight_fine_radius_px",
+		BUILDABLE_WATER_HIGHLIGHT_FINE_RADIUS_PX)
+	material.set_shader_parameter(
+		"buildable_water_reflection_radius_px",
+		BUILDABLE_WATER_REFLECTION_RADIUS_PX)
+	material.set_shader_parameter(
+		"buildable_water_highlight_frame_grid",
+		BUILDABLE_WATER_HIGHLIGHT_FRAME_GRID)
+	material.set_shader_parameter(
+		"buildable_water_highlight_morph_rate",
+		BUILDABLE_WATER_HIGHLIGHT_MORPH_RATE)
+	material.set_shader_parameter(
+		"buildable_water_grid_size_cells",
+		Vector2(float(grid.x), float(grid.y)))
+	material.set_shader_parameter(
+		"buildable_water_cell_size_px",
+		float(World.CELL))
+	material.set_shader_parameter(
+		"buildable_water_enabled",
+		1.0 if is_overlay and cell_count > 0 \
+			and field_texture != null else 0.0)
+	material.set_shader_parameter(
+		"buildable_water_level",
+		float(world.get("water_level")))
+	material.set_shader_parameter(
+		"buildable_water_time_seconds",
+		_water_time)
 
 
 func _shadow_state_key(

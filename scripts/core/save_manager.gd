@@ -88,13 +88,19 @@ func save_game(slot: int = -1) -> bool:
 	if slot < 0:
 		slot = active_slot
 	var world := get_tree().get_first_node_in_group("world")
+	var spring_lighting := _weather_visual_node(world)
 	var data := {
-		"version": 2,
+		"version": 3,
 		"saved_at": Time.get_datetime_string_from_system(),
 		"state": GameState.to_dict(),
 		"stats": PlayerStats.to_dict(),
 		"clock": GameClock.to_dict(),
 		"world": world.save_data() if world and world.has_method("save_data") else {},
+		"weather": {
+			"world": WorldWeather.to_dict(),
+			"visuals": spring_lighting.weather_visual_state_to_dict()
+				if spring_lighting != null else {},
+		},
 	}
 	var f := FileAccess.open(path_for(slot), FileAccess.WRITE)
 	if f == null:
@@ -132,6 +138,35 @@ func apply_save(data: Dictionary) -> void:
 	var world := get_tree().get_first_node_in_group("world")
 	if world and world.has_method("load_data"):
 		world.load_data(data.get("world", {}))
+	var weather_saved: Variant = data.get("weather", {})
+	var world_weather_saved: Dictionary = {}
+	var visual_weather_saved: Dictionary = {}
+	if weather_saved is Dictionary:
+		var world_weather_value: Variant = (weather_saved as Dictionary).get(
+			"world",
+			{})
+		var visual_weather_value: Variant = (weather_saved as Dictionary).get(
+			"visuals",
+			{})
+		if world_weather_value is Dictionary:
+			world_weather_saved = world_weather_value as Dictionary
+		if visual_weather_value is Dictionary:
+			visual_weather_saved = visual_weather_value as Dictionary
+	# 旧存档没有天气字段时也会进入这里：清掉当前运行态并按当天重新生成。
+	WorldWeather.apply_dict(world_weather_saved)
+	var spring_lighting := _weather_visual_node(world)
+	if spring_lighting != null:
+		spring_lighting.apply_weather_visual_state(visual_weather_saved)
+
+
+func _weather_visual_node(world: Node) -> Node:
+	if world == null or world.get_parent() == null:
+		return null
+	var node := world.get_parent().get_node_or_null("SpringWorldLighting")
+	if node != null and node.has_method("weather_visual_state_to_dict") \
+			and node.has_method("apply_weather_visual_state"):
+		return node
+	return null
 
 
 func slot_summary(slot: int) -> Dictionary:

@@ -1,0 +1,390 @@
+{
+  "asset_id": "food_dessert",
+  "source_dir": "art/source/buildings/food_dessert",
+  "runtime_dir": "art/characters/buildings/food_dessert",
+  "canvas": [
+    256,
+    256
+  ],
+  "layers": [
+    {
+      "index": 0,
+      "name": "layer",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/layer.png",
+      "alpha_bounds": [
+        80,
+        144,
+        96,
+        64
+      ],
+      "components": []
+    },
+    {
+      "index": 1,
+      "name": "interior",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/interior.png",
+      "alpha_bounds": [
+        83,
+        108,
+        90,
+        98
+      ],
+      "components": []
+    },
+    {
+      "index": 2,
+      "name": "portal",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/portal.png",
+      "alpha_bounds": [
+        88,
+        163,
+        80,
+        39
+      ],
+      "components": [
+        {
+          "bounds": [
+            88,
+            163,
+            26,
+            11
+          ],
+          "center": [
+            100.5,
+            168.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 286
+        },
+        {
+          "bounds": [
+            143,
+            163,
+            25,
+            11
+          ],
+          "center": [
+            155.0,
+            168.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 275
+        },
+        {
+          "bounds": [
+            115,
+            164,
+            27,
+            38
+          ],
+          "center": [
+            128.0,
+            182.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 1026
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "name": "canwalk",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/canwalk.png",
+      "alpha_bounds": [
+        101,
+        162,
+        54,
+        43
+      ],
+      "components": []
+    },
+    {
+      "index": 4,
+      "name": "wall",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/wall.png",
+      "alpha_bounds": [
+        80,
+        125,
+        96,
+        82
+      ],
+      "components": []
+    },
+    {
+      "index": 5,
+      "name": "roof",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/roof.png",
+      "alpha_bounds": [
+        80,
+        58,
+        96,
+        69
+      ],
+      "components": []
+    },
+    {
+      "index": 6,
+      "name": "light",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/light.png",
+      "alpha_bounds": [
+        88,
+        155,
+        80,
+        46
+      ],
+      "components": [
+        {
+          "bounds": [
+            88,
+            155,
+            26,
+            7
+          ],
+          "center": [
+            100.5,
+            158.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 182
+        },
+        {
+          "bounds": [
+            115,
+            155,
+            27,
+            7
+          ],
+          "center": [
+            128.0,
+            158.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 189
+        },
+        {
+          "bounds": [
+            143,
+            155,
+            25,
+            7
+          ],
+          "center": [
+            155.0,
+            158.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 175
+        },
+        {
+          "bounds": [
+            88,
+            163,
+            26,
+            8
+          ],
+          "center": [
+            100.5,
+            166.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 208
+        },
+        {
+          "bounds": [
+            143,
+            163,
+            25,
+            9
+          ],
+          "center": [
+            155.0,
+            167.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 225
+        },
+        {
+          "bounds": [
+            116,
+            165,
+            11,
+            36
+          ],
+          "center": [
+            121.0,
+            182.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 396
+        },
+        {
+          "bounds": [
+            130,
+            165,
+            11,
+            36
+          ],
+          "center": [
+            135.0,
+            182.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 396
+        },
+        {
+          "bounds": [
+            88,
+            178,
+            26,
+            2
+          ],
+          "center": [
+            100.5,
+            178.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 52
+        },
+        {
+          "bounds": [
+            143,
+            178,
+            25,
+            2
+          ],
+          "center": [
+            155.0,
+            178.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 50
+        },
+        {
+          "bounds": [
+            88,
+            186,
+            26,
+            3
+          ],
+          "center": [
+            100.5,
+            187.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 78
+        },
+        {
+          "bounds": [
+            143,
+            186,
+            25,
+            3
+          ],
+          "center": [
+            155.0,
+            187.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 75
+        }
+      ]
+    },
+    {
+      "index": 7,
+      "name": "参考图层 1",
+      "flags": 66,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/参考图层_1.png",
+      "alpha_bounds": [
+        61,
+        103,
+        195,
+        153
+      ],
+      "components": []
+    },
+    {
+      "index": 8,
+      "name": "图层 1",
+      "flags": 2,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/图层_1.png",
+      "alpha_bounds": [
+        34,
+        66,
+        39,
+        39
+      ],
+      "components": []
+    },
+    {
+      "index": 9,
+      "name": "图层 2",
+      "flags": 2,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/图层_2.png",
+      "alpha_bounds": [
+        35,
+        143,
+        22,
+        51
+      ],
+      "components": []
+    }
+  ],
+  "lighting_maps": {
+    "roof.png": "e486d21a601d4ddbe340c5586c848ea5c691973c8c78b376804d730333bf4b2f",
+    "roof_n.png": "ef198fe30adc07938490a14ab106ad85b1d5dfec38e99618ca64853e177d74e3",
+    "roof_o.png": "67f0dda1ff3ed90c7a78e3b03b9aabb6d1d29779e22fab953c786caeb90292b3",
+    "roof_s.png": "647c495818ac8105ff22c4273cb0cfad4cb73d71626e77aced985a3fd8f2ecd8",
+    "wall.png": "3a04be5f6b44c36a22a37cdac8053f33dd9959fb2689c137f418b99de37d02ed",
+    "wall_n.png": "82f202d2ffa868782565ee096931cb784f7de5bff732b5640db804331c8a0850",
+    "wall_o.png": "7d49ddf9a6ee1dcd5eca3cc1c626a8387f8096344383219142c43209326e5aa8",
+    "wall_s.png": "4a9b1ef22db7c549fdf4517ff64e4f03864b61915fde505486433641f0e769f2"
+  },
+  "source_hashes": {
+    "甜品店/roof.png": "e486d21a601d4ddbe340c5586c848ea5c691973c8c78b376804d730333bf4b2f",
+    "甜品店/roof_n.png": "ef198fe30adc07938490a14ab106ad85b1d5dfec38e99618ca64853e177d74e3",
+    "甜品店/roof_o.png": "67f0dda1ff3ed90c7a78e3b03b9aabb6d1d29779e22fab953c786caeb90292b3",
+    "甜品店/roof_s.png": "647c495818ac8105ff22c4273cb0cfad4cb73d71626e77aced985a3fd8f2ecd8",
+    "甜品店/wall.png": "3a04be5f6b44c36a22a37cdac8053f33dd9959fb2689c137f418b99de37d02ed",
+    "甜品店/wall_n.png": "82f202d2ffa868782565ee096931cb784f7de5bff732b5640db804331c8a0850",
+    "甜品店/wall_o.png": "7d49ddf9a6ee1dcd5eca3cc1c626a8387f8096344383219142c43209326e5aa8",
+    "甜品店/wall_s.png": "4a9b1ef22db7c549fdf4517ff64e4f03864b61915fde505486433641f0e769f2",
+    "甜品店.aseprite": "0a7af55783974ceede22c471217664d0abb9b06d7c4064739f3cd4d32176718c"
+  }
+}

@@ -10,6 +10,7 @@ const FORCE_AUTO := 0
 const FORCE_ON := 1
 const FORCE_OFF := -1
 const AUTO_WEATHER_TYPES := ["rain", "fog", "cloud", "snow"]
+const SAVE_VERSION := 1
 
 var config: Dictionary = {}
 var event_catalog: Dictionary = {}
@@ -378,6 +379,208 @@ func get_weather_event_effects() -> Dictionary:
 	for key in effects:
 		effects[key] = float(effects[key])
 	return effects
+
+
+func to_dict() -> Dictionary:
+	# 只保存事件的运行参数，spec 会在读档时按当前配置重建，
+	# 避免旧存档把后来调整过的天气数值覆盖回去。
+	var active_save: Dictionary = {}
+	for type_id in active_weather_events.keys():
+		var event: Variant = active_weather_events[type_id]
+		if not event is Dictionary:
+			continue
+		var record := _active_event_save_record(
+			str(type_id),
+			event as Dictionary)
+		if not record.is_empty():
+			active_save[str(type_id)] = record
+	var scheduled_save: Dictionary = {}
+	for type_id in _scheduled_weather_events.keys():
+		var entry: Variant = _scheduled_weather_events[type_id]
+		if not entry is Dictionary:
+			continue
+		var record := _scheduled_event_save_record(
+			str(type_id),
+			entry as Dictionary)
+		if not record.is_empty():
+			scheduled_save[str(type_id)] = record
+	return {
+		"version": SAVE_VERSION,
+		"day": day,
+		"today_rain": today_rain,
+		"yesterday_rain": yesterday_rain,
+		"fog_event": fog_event,
+		"cloud_event": cloud_event,
+		"snow_event": snow_event,
+		"active_weather_events": active_save,
+		"scheduled_weather_events": scheduled_save,
+	}
+
+
+func apply_dict(saved: Dictionary) -> void:
+	# 先清空运行时状态，避免在标题界面反复读不同槽位时残留上一局的天气。
+	active_weather_events.clear()
+	_scheduled_weather_events.clear()
+	_today_rain_force = FORCE_AUTO
+	_yesterday_rain_force = FORCE_AUTO
+	_fog_force = FORCE_AUTO
+	_snow_force = FORCE_AUTO
+	var saved_day := int(saved.get("day", -1))
+	var can_restore_daily_state: bool = not saved.is_empty() \
+		and saved_day == GameState.day \
+		and saved.has("today_rain") \
+		and saved.has("yesterday_rain") \
+		and saved.has("fog_event") \
+		and saved.has("cloud_event") \
+		and saved.has("snow_event")
+	if can_restore_daily_state:
+		day = saved_day
+		today_rain = bool(saved.get("today_rain", false))
+		yesterday_rain = bool(saved.get("yesterday_rain", false))
+		fog_event = bool(saved.get("fog_event", false))
+		cloud_event = bool(saved.get("cloud_event", false))
+		snow_event = bool(saved.get("snow_event", false))
+	else:
+		# 旧存档没有天气字段时仍按当天种子生成一份合法计划。
+		refresh()
+	var active_saved: Variant = saved.get("active_weather_events", {})
+	if active_saved is Dictionary:
+		for type_id in AUTO_WEATHER_TYPES:
+			var entry: Variant = (active_saved as Dictionary).get(type_id, {})
+			if not entry is Dictionary:
+				continue
+			var restored := _restore_active_event(
+				str(type_id),
+				entry as Dictionary)
+			if not restored.is_empty():
+				active_weather_events[str(type_id)] = restored
+	var scheduled_saved: Variant = saved.get(
+		"scheduled_weather_events",
+		{})
+	if scheduled_saved is Dictionary:
+		_scheduled_weather_events.clear()
+		for type_id in AUTO_WEATHER_TYPES:
+			var entry: Variant = (scheduled_saved as Dictionary).get(
+				type_id,
+				{})
+			if not entry is Dictionary:
+				continue
+			var restored := _restore_scheduled_event(
+				str(type_id),
+				entry as Dictionary)
+			if not restored.is_empty():
+				_scheduled_weather_events[str(type_id)] = restored
+	changed.emit()
+
+
+func _active_event_save_record(
+		type_id: String,
+		event: Dictionary) -> Dictionary:
+	var size_id := str(event.get("size", ""))
+	if weather_event_spec(type_id, size_id).is_empty():
+		return {}
+	var duration := maxf(
+		float(event.get("duration_hours", 0.001)),
+		0.001)
+	return {
+		"type": type_id,
+		"size": size_id,
+		"duration_hours": duration,
+		"remaining_hours": clampf(
+			float(event.get("remaining_hours", duration)),
+			0.0,
+			duration),
+		"started_day": int(event.get("started_day", day)),
+		"started_hour": float(event.get(
+			"started_hour",
+			GameClock.hour_of_day())),
+	}
+
+
+func _scheduled_event_save_record(
+		type_id: String,
+		entry: Dictionary) -> Dictionary:
+	var size_id := str(entry.get("size", ""))
+	var spec := weather_event_spec(type_id, size_id)
+	if spec.is_empty():
+		return {}
+	var duration_range: Array = spec.get(
+		"duration_hours",
+		[1.0, 1.0])
+	var fallback_duration := _range_value(
+		duration_range,
+		0,
+		1.0)
+	return {
+		"type": type_id,
+		"size": size_id,
+		"duration_hours": maxf(
+			float(entry.get("duration_hours", fallback_duration)),
+			0.001),
+		"start_progress": clampf(
+			float(entry.get("start_progress", 0.0)),
+			0.0,
+			1.0),
+		"fired": bool(entry.get("fired", false)),
+	}
+
+
+func _restore_active_event(
+		type_id: String,
+		saved: Dictionary) -> Dictionary:
+	var size_id := str(saved.get("size", ""))
+	var spec := weather_event_spec(type_id, size_id)
+	if spec.is_empty():
+		return {}
+	var duration := maxf(
+		float(saved.get("duration_hours", 0.001)),
+		0.001)
+	var remaining := clampf(
+		float(saved.get("remaining_hours", duration)),
+		0.0,
+		duration)
+	if remaining <= 0.0:
+		return {}
+	return {
+		"id": spec["id"],
+		"type": type_id,
+		"size": size_id,
+		"duration_hours": duration,
+		"remaining_hours": remaining,
+		"started_day": int(saved.get("started_day", day)),
+		"started_hour": float(saved.get(
+			"started_hour",
+			GameClock.hour_of_day())),
+		"spec": spec,
+	}
+
+
+func _restore_scheduled_event(
+		type_id: String,
+		saved: Dictionary) -> Dictionary:
+	var size_id := str(saved.get("size", ""))
+	var spec := weather_event_spec(type_id, size_id)
+	if spec.is_empty():
+		return {}
+	var duration_range: Array = spec.get(
+		"duration_hours",
+		[1.0, 1.0])
+	var fallback_duration := _range_value(
+		duration_range,
+		0,
+		1.0)
+	return {
+		"type": type_id,
+		"size": size_id,
+		"duration_hours": maxf(
+			float(saved.get("duration_hours", fallback_duration)),
+			0.001),
+		"start_progress": clampf(
+			float(saved.get("start_progress", 0.0)),
+			0.0,
+			1.0),
+		"fired": bool(saved.get("fired", false)),
+	}
 
 
 func _rebuild_auto_weather_schedule() -> void:

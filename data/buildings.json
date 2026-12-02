@@ -26,6 +26,11 @@
 						   "color":  "#b58ad8"
 					   },
 					   {
+						   "id":  "landscape",
+						   "name":  "景观",
+						   "color":  "#7fbf73"
+					   },
+					   {
 						   "id":  "special",
 						   "name":  "特殊",
 						   "color":  "#d8b34a"

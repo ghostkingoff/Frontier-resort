@@ -135,9 +135,10 @@ void fragment() {
 	base.rgb = apply_snow_cover(
 		base.rgb,
 		snow_sample_position,
-		normal.y,
+		normal,
 		snow_surface_scale,
-		snow_surface_top_gate_strength);
+		snow_surface_top_gate_strength,
+		alpha_mask);
 
 	float ao = use_nearest_surface
 		? texture(occlusion_texture_nearest, map_uv).r

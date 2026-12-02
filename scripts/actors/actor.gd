@@ -22,6 +22,13 @@ const DEFAULT_SPEED := 74.0
 const DEFAULT_ANIM_FPS := 8.0
 const WAYPOINT_REACHED := 3.0     # 离路径点这么近就算走到了
 const STUCK_SECONDS := 5.0        # 位置多久没变算卡住
+const FOOT_BOTTOM_OFFSET := 16.0
+const FOOT_HALF_WIDTH := 6.0
+const WATER_BANK_SAFE_LANE_Y := 4.0
+const ICE_SPEED_MULT := 2.0 / 3.0
+const ICE_ACCELERATION := 190.0
+const ICE_FRICTION := 48.0
+const ICE_STOP_SPEED := 0.5
 
 var world: Node2D = null
 var sprite: Sprite2D
@@ -39,6 +46,7 @@ var _moving_this_frame := false
 var _facing_column := DIR_DOWN
 var _stuck_time := 0.0
 var _last_pos := Vector2.ZERO
+var _ice_velocity := Vector2.ZERO
 
 
 func _build_sprite_base(atlas: String, idle_atlas: String = "") -> void:
@@ -85,10 +93,12 @@ func _on_stuck() -> void:
 func clear_path() -> void:
 	_path = []
 	_path_index = 0
+	_ice_velocity = Vector2.ZERO
 
 
 func has_path() -> bool:
-	return not _path.is_empty() and _path_index < _path.size()
+	return (not _path.is_empty() and _path_index < _path.size()) \
+		or not _ice_velocity.is_zero_approx()
 
 
 func _start_path_to(target_cell: Vector2i) -> bool:
@@ -140,18 +150,35 @@ func _on_start_cell_moved(_to_cell: Vector2i) -> void:
 func _follow_path(delta: float) -> bool:
 	# 返回 true = 路径走完了（或没有路径需要走）。调用方据此进入「到达」判定。
 	if _path.is_empty():
-		return true
+		return _settle_ice_motion(delta)
 	while _path_index < _path.size():
-		var waypoint: Vector2 = world.cell_center(_path[_path_index])
+		var waypoint := _path_waypoint(_path[_path_index])
 		if global_position.distance_to(waypoint) < WAYPOINT_REACHED:
 			_path_index += 1
 			continue
 		_step_towards(waypoint, delta)
 		return false
-	return true
+	return _settle_ice_motion(delta)
+
+
+func _path_waypoint(cell: Vector2i) -> Vector2:
+	var waypoint: Vector2 = world.cell_center(cell)
+	var near_north_bank: bool = bool(
+			world.is_water_north_bank_cell(cell)) \
+		or bool(world.is_water_north_bank_cell(
+			cell + Vector2i.LEFT)) \
+		or bool(world.is_water_north_bank_cell(
+			cell + Vector2i.RIGHT))
+	if near_north_bank:
+		waypoint.y = float(cell.y * CELL) + WATER_BANK_SAFE_LANE_Y
+	return waypoint
 
 
 func _step_towards(point: Vector2, delta: float) -> void:
+	if _is_on_ice():
+		_step_on_ice_towards(point, delta)
+		return
+	_ice_velocity = Vector2.ZERO
 	var from := global_position
 	var dist := from.distance_to(point)
 	if dist < 1.0:
@@ -159,8 +186,132 @@ func _step_towards(point: Vector2, delta: float) -> void:
 	var dir := (point - from) / dist
 	# 高倍速下一帧能走很远，必须夹住步长，否则会冲过路径拐点
 	var step := minf(_walk_speed() * delta, dist)
-	global_position = from + dir * step
+	var next_position := _resolve_water_bank_step(
+		from,
+		from + dir * step)
+	if next_position.is_equal_approx(from):
+		return
+	global_position = next_position
 	_update_animation(dir, delta)
+
+
+func _is_on_ice() -> bool:
+	if world == null or not world.has_method("is_ice_at"):
+		return false
+	return bool(world.call("is_ice_at", global_position))
+
+
+func current_ice_velocity() -> Vector2:
+	return _ice_velocity
+
+
+func has_ice_velocity() -> bool:
+	return not _ice_velocity.is_zero_approx()
+
+
+func _step_on_ice_towards(point: Vector2, delta: float) -> void:
+	var from := global_position
+	var offset := point - from
+	var dist := offset.length()
+	var dir := offset / dist if dist > 0.001 else Vector2.ZERO
+	var target_velocity := dir * _walk_speed() * ICE_SPEED_MULT
+	_ice_velocity = _ice_velocity.move_toward(
+		target_velocity,
+		ICE_ACCELERATION * delta)
+	if _ice_velocity.length() <= ICE_STOP_SPEED:
+		_ice_velocity = Vector2.ZERO
+	if _ice_velocity == Vector2.ZERO:
+		return
+	_move_ice_displacement(_ice_velocity * delta)
+	_update_animation(_ice_velocity.normalized(), delta)
+
+
+func _settle_ice_motion(delta: float) -> bool:
+	if not _is_on_ice():
+		_ice_velocity = Vector2.ZERO
+		return true
+	_ice_velocity = _ice_velocity.move_toward(
+		Vector2.ZERO,
+		ICE_FRICTION * delta)
+	if _ice_velocity.length() <= ICE_STOP_SPEED:
+		_ice_velocity = Vector2.ZERO
+		return true
+	_move_ice_displacement(_ice_velocity * delta)
+	_update_animation(_ice_velocity.normalized(), delta)
+	return false
+
+
+func _move_ice_displacement(displacement: Vector2) -> void:
+	var remaining := displacement.length()
+	if remaining <= 0.001:
+		return
+	var move_dir := displacement.normalized()
+	var guard := 0
+	while remaining > 0.001 and guard < 24:
+		guard += 1
+		var chunk := minf(remaining, 8.0)
+		remaining -= chunk
+		var from := global_position
+		var desired := _resolve_water_bank_step(
+			from,
+			from + move_dir * chunk)
+		var moved := from
+		var x_target := _resolve_water_bank_step(
+			from,
+			Vector2(desired.x, from.y))
+		if _actor_position_walkable(x_target):
+			moved.x = x_target.x
+		else:
+			_ice_velocity.x = 0.0
+		var y_target := _resolve_water_bank_step(
+			moved,
+			Vector2(moved.x, desired.y))
+		if _actor_position_walkable(y_target):
+			moved.y = y_target.y
+		else:
+			_ice_velocity.y = 0.0
+		if moved.is_equal_approx(from):
+			break
+		global_position = moved
+
+
+func _actor_position_walkable(at: Vector2) -> bool:
+	if world == null:
+		return false
+	if _actor_foot_blocked_at_water_bank(at):
+		return false
+	var foot_y := at.y + FOOT_BOTTOM_OFFSET - 1.0
+	for offset_x in [-FOOT_HALF_WIDTH, 0.0, FOOT_HALF_WIDTH]:
+		var cell: Vector2i = world.world_to_cell(
+			Vector2(at.x + float(offset_x), foot_y))
+		if not world.is_walkable(cell) or world.wall_cells.has(cell):
+			return false
+	return true
+
+
+func _resolve_water_bank_step(from: Vector2, to: Vector2) -> Vector2:
+	if world == null \
+			or not world.has_method("is_water_north_bank_blocked_at"):
+		return to
+	if _actor_foot_blocked_at_water_bank(from) \
+			or not _actor_foot_blocked_at_water_bank(to):
+		return to
+	var moved := from
+	if not _actor_foot_blocked_at_water_bank(Vector2(to.x, from.y)):
+		moved.x = to.x
+	if not _actor_foot_blocked_at_water_bank(Vector2(moved.x, to.y)):
+		moved.y = to.y
+	return moved
+
+
+func _actor_foot_blocked_at_water_bank(at: Vector2) -> bool:
+	var foot_y := at.y + FOOT_BOTTOM_OFFSET
+	return world.is_water_north_bank_blocked_at(
+			Vector2(at.x - FOOT_HALF_WIDTH, foot_y)) \
+		or world.is_water_north_bank_blocked_at(
+			Vector2(at.x, foot_y)) \
+		or world.is_water_north_bank_blocked_at(
+			Vector2(at.x + FOOT_HALF_WIDTH, foot_y))
 
 
 func _update_animation(dir: Vector2, delta: float) -> void:

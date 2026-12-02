@@ -24,7 +24,7 @@
     {
       "index": 1,
       "name": "interior",
-      "flags": 3,
+      "flags": 2,
       "type": 0,
       "child_level": 0,
       "opacity": 255,
@@ -40,7 +40,7 @@
     {
       "index": 2,
       "name": "portal",
-      "flags": 2,
+      "flags": 3,
       "type": 0,
       "child_level": 0,
       "opacity": 255,
@@ -147,7 +147,7 @@
             127.5,
             216.5
           ],
-          "color": "#FF9A3C",
+          "color": "#4FA9FF",
           "pixel_count": 1408
         }
       ]
@@ -171,7 +171,7 @@
     {
       "index": 4,
       "name": "wall",
-      "flags": 3,
+      "flags": 2,
       "type": 0,
       "child_level": 0,
       "opacity": 255,
@@ -187,7 +187,7 @@
     {
       "index": 5,
       "name": "roof",
-      "flags": 3,
+      "flags": 2,
       "type": 0,
       "child_level": 0,
       "opacity": 255,

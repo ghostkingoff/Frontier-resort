@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tools/water_feature_check.gd" id="1_water"]
+
+[node name="WaterFeatureCheck" type="Node"]
+script = ExtResource("1_water")

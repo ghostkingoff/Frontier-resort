@@ -1,0 +1,439 @@
+{
+  "source": "E:\\godot\\模拟经营类(1)\\art\\source\\buildings\\food_dessert\\甜品店.aseprite",
+  "canvas": [
+    256,
+    256
+  ],
+  "layers": [
+    {
+      "index": 0,
+      "name": "layer",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/layer.png",
+      "alpha_bounds": [
+        80,
+        144,
+        96,
+        64
+      ],
+      "components": []
+    },
+    {
+      "index": 1,
+      "name": "interior",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/interior.png",
+      "alpha_bounds": [
+        83,
+        108,
+        90,
+        98
+      ],
+      "components": []
+    },
+    {
+      "index": 2,
+      "name": "portal",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/portal.png",
+      "alpha_bounds": [
+        88,
+        163,
+        80,
+        39
+      ],
+      "components": [
+        {
+          "bounds": [
+            88,
+            163,
+            26,
+            11
+          ],
+          "center": [
+            100.5,
+            168.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 286
+        },
+        {
+          "bounds": [
+            143,
+            163,
+            25,
+            11
+          ],
+          "center": [
+            155.0,
+            168.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 275
+        },
+        {
+          "bounds": [
+            115,
+            164,
+            27,
+            38
+          ],
+          "center": [
+            128.0,
+            182.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 1026
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "name": "canwalk",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/canwalk.png",
+      "alpha_bounds": [
+        101,
+        162,
+        54,
+        43
+      ],
+      "components": []
+    },
+    {
+      "index": 4,
+      "name": "wall",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/wall.png",
+      "alpha_bounds": [
+        80,
+        125,
+        96,
+        82
+      ],
+      "components": []
+    },
+    {
+      "index": 5,
+      "name": "roof",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/roof.png",
+      "alpha_bounds": [
+        80,
+        58,
+        96,
+        69
+      ],
+      "components": []
+    },
+    {
+      "index": 6,
+      "name": "light",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/light.png",
+      "alpha_bounds": [
+        88,
+        155,
+        80,
+        46
+      ],
+      "components": [
+        {
+          "bounds": [
+            88,
+            155,
+            26,
+            7
+          ],
+          "center": [
+            100.5,
+            158.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 182
+        },
+        {
+          "bounds": [
+            115,
+            155,
+            27,
+            7
+          ],
+          "center": [
+            128.0,
+            158.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 189
+        },
+        {
+          "bounds": [
+            143,
+            155,
+            25,
+            7
+          ],
+          "center": [
+            155.0,
+            158.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 175
+        },
+        {
+          "bounds": [
+            88,
+            163,
+            26,
+            8
+          ],
+          "center": [
+            100.5,
+            166.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 208
+        },
+        {
+          "bounds": [
+            143,
+            163,
+            25,
+            9
+          ],
+          "center": [
+            155.0,
+            167.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 225
+        },
+        {
+          "bounds": [
+            116,
+            165,
+            11,
+            36
+          ],
+          "center": [
+            121.0,
+            182.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 396
+        },
+        {
+          "bounds": [
+            130,
+            165,
+            11,
+            36
+          ],
+          "center": [
+            135.0,
+            182.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 396
+        },
+        {
+          "bounds": [
+            88,
+            178,
+            26,
+            2
+          ],
+          "center": [
+            100.5,
+            178.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 52
+        },
+        {
+          "bounds": [
+            143,
+            178,
+            25,
+            2
+          ],
+          "center": [
+            155.0,
+            178.5
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 50
+        },
+        {
+          "bounds": [
+            88,
+            186,
+            26,
+            3
+          ],
+          "center": [
+            100.5,
+            187.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 78
+        },
+        {
+          "bounds": [
+            143,
+            186,
+            25,
+            3
+          ],
+          "center": [
+            155.0,
+            187.0
+          ],
+          "color": "#4FA9FF",
+          "pixel_count": 75
+        }
+      ]
+    },
+    {
+      "index": 7,
+      "name": "参考图层 1",
+      "flags": 66,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/参考图层_1.png",
+      "alpha_bounds": [
+        61,
+        103,
+        195,
+        153
+      ],
+      "components": []
+    },
+    {
+      "index": 8,
+      "name": "图层 1",
+      "flags": 2,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/图层_1.png",
+      "alpha_bounds": [
+        34,
+        66,
+        39,
+        39
+      ],
+      "components": []
+    },
+    {
+      "index": 9,
+      "name": "图层 2",
+      "flags": 2,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/buildings/food_dessert/layers/图层_2.png",
+      "alpha_bounds": [
+        35,
+        143,
+        22,
+        51
+      ],
+      "components": []
+    }
+  ],
+  "cels": [
+    {
+      "layer": "layer",
+      "x": 80,
+      "y": 144,
+      "width": 96,
+      "height": 64
+    },
+    {
+      "layer": "interior",
+      "x": 83,
+      "y": 108,
+      "width": 90,
+      "height": 98
+    },
+    {
+      "layer": "portal",
+      "x": 88,
+      "y": 163,
+      "width": 80,
+      "height": 39
+    },
+    {
+      "layer": "canwalk",
+      "x": 101,
+      "y": 162,
+      "width": 54,
+      "height": 43
+    },
+    {
+      "layer": "wall",
+      "x": 80,
+      "y": 125,
+      "width": 96,
+      "height": 82
+    },
+    {
+      "layer": "roof",
+      "x": 80,
+      "y": 58,
+      "width": 96,
+      "height": 69
+    },
+    {
+      "layer": "light",
+      "x": 88,
+      "y": 155,
+      "width": 80,
+      "height": 46
+    },
+    {
+      "layer": "参考图层 1",
+      "x": 61,
+      "y": 103,
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "layer": "图层 1",
+      "x": 34,
+      "y": 66,
+      "width": 39,
+      "height": 39
+    },
+    {
+      "layer": "图层 2",
+      "x": 35,
+      "y": 143,
+      "width": 22,
+      "height": 51
+    }
+  ]
+}

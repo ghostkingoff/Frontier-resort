@@ -34,6 +34,7 @@ var ground_terrain: Sprite2D        # 地面视图之外的永久地形装饰层
 var interior_texture: Sprite2D      # 分层建筑素材的屋内层
 var interior: Node2D
 var roof_root: Node2D            # 屋顶层：外墙 / 侧面 / 正面 / 屋顶，整体盖在屋内层上面
+var roof_sort_proxy: Node2D       # 以 wall 墙脚线参与室外 Y-sort 的锚点
 var wall_texture: Sprite2D
 var roof_texture: Sprite2D
 var window_leak_root: Node2D
@@ -159,14 +160,19 @@ func _apply_rotation() -> void:
 
 
 func _exit_tree() -> void:
-	for layer_node in [ground_face, ground_terrain, interior, roof_root, roof_light_root]:
+	for layer_node in [ground_face, ground_terrain, interior]:
 		if layer_node != null and is_instance_valid(layer_node):
 			layer_node.queue_free()
+	if roof_sort_proxy != null and is_instance_valid(roof_sort_proxy):
+		roof_sort_proxy.queue_free()
+	elif roof_root != null and is_instance_valid(roof_root):
+		roof_root.queue_free()
 	ground_face = null
 	ground_terrain = null
 	interior = null
 	roof_light_root = null
 	roof_root = null
+	roof_sort_proxy = null
 
 
 func _relayer() -> void:
@@ -451,11 +457,16 @@ func _register_global_layers() -> void:
 		interior.reparent(world.interior_sort, true)
 		interior.z_index = 0
 	if roof_root != null:
-		roof_root.reparent(world.outdoor_sort, true)
+		roof_sort_proxy = Node2D.new()
+		roof_sort_proxy.name = "RoofYSortAnchor"
+		world.outdoor_sort.add_child(roof_sort_proxy)
+		roof_sort_proxy.global_position = global_position + Vector2(
+			float(footprint.x) * CELL * 0.5,
+			wall_foot_offset_y())
+		roof_root.reparent(roof_sort_proxy, true)
 		roof_root.z_index = 0
-	if roof_light_root != null:
-		roof_light_root.reparent(world.outdoor_sort, true)
-		roof_light_root.z_index = 1
+		if roof_light_root != null:
+			roof_light_root.z_index = 1
 	if ground_face != null:
 		ground_face.reparent(world.ground_sort, true)
 		ground_face.z_index = 0
@@ -465,6 +476,22 @@ func _register_global_layers() -> void:
 	if label != null and label.get_parent() != world.outdoor_sort:
 		label.reparent(world.outdoor_sort, true)
 		label.z_index = 2
+
+
+func wall_foot_offset_y() -> float:
+	var layers: Dictionary = data.get("sprite_layers", {})
+	if layers.is_empty():
+		return float(footprint.y) * CELL
+	var origin_array: Array = layers.get("origin", [0, 0])
+	var origin_y := float(origin_array[1]) \
+		if origin_array.size() > 1 else 0.0
+	var foot_y := float(layers.get(
+		"wall_foot_y_px",
+		origin_y + float(footprint.y) * CELL))
+	var wall_region: Array = layers.get("wall_region_px", [])
+	if wall_region.size() >= 4:
+		foot_y = float(wall_region[1]) + float(wall_region[3])
+	return foot_y - origin_y
 
 
 func _load_interior_walk_cells(cfg: Dictionary) -> void:
@@ -642,6 +669,7 @@ func _build_three_quarter(tex: Texture2D, rect: Rect2, width: float, height: flo
 func _build_label() -> void:
 	label = Label.new()
 	label.text = display_name()
+	label.visible = bool(data.get("show_label", true))
 	label.add_theme_font_size_override("font_size", 20)
 	label.add_theme_color_override("font_color", Color(1, 1, 1, 0.92))
 	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
@@ -685,6 +713,23 @@ func is_showroom() -> bool:
 
 func is_lodging() -> bool:
 	return category() == "lodging"
+
+
+func has_people_inside() -> bool:
+	for collection in [guests, visitors]:
+		for person in collection:
+			if person != null and is_instance_valid(person) \
+					and person.get_parent() == interior:
+				return true
+	return false
+
+
+func interior_light_enabled(current_hour: float = -1.0) -> bool:
+	if not is_lodging():
+		return is_open_at(GameClock.hour_of_day())
+	var hour := current_hour if current_hour >= 0.0 \
+		else GameClock.current_hour()
+	return hour < 24.0 and has_people_inside()
 
 
 func is_reception() -> bool:
@@ -1440,6 +1485,15 @@ func apply_view_mode(mode: int) -> void:
 		roof_root.visible = show_roof_layer
 	if interior:
 		interior.visible = show_interior_layer
+	if bool(data.get("always_visible", false)):
+		if ground_face:
+			ground_face.visible = false
+		if ground_terrain:
+			ground_terrain.visible = false
+		if roof_root:
+			roof_root.visible = true
+		if interior:
+			interior.visible = false
 
 
 func apply_roof_mode(show_roof: bool) -> void:

@@ -1,0 +1,20 @@
+{
+	"channels": {
+		"a": "secondary flow phase",
+		"b": "fine ripple height",
+		"g": "sharp crest / caustic ridge",
+		"r": "broad wave height"
+	},
+	"cropped": false,
+	"height_scale": 0.707106781186548,
+	"output_size": [
+		512,
+		362
+	],
+	"seam_max_error": 0.462745100259781,
+	"seam_mean_error": 0.0304908691075613,
+	"source_size": [
+		512,
+		512
+	]
+}

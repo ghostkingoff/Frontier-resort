@@ -23,6 +23,8 @@ func _enter_tree() -> void:
 		PlayerStats.reset()
 		Exploration.reset()
 		GameClock.start_new_day()
+		# Autoload 会跨主场景保留状态；开新游戏时必须清掉上一局残留的天气事件。
+		WorldWeather.apply_dict({})
 		GameState.apply_new_game_mode(SaveManager.new_game_mode)
 
 

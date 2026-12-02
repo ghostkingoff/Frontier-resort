@@ -8,9 +8,12 @@ signal building_placed(building)
 signal building_removed(building)
 signal buildings_batch_started
 signal buildings_batch_finished
+signal water_fields_changed
+signal water_level_changed(value: float)
 
 const CELL := 32
 const TILESET_PATH := "res://art/generated/spring_ground_tileset.tres"
+const GROUND_LAWN_SOURCE_ID := 3
 const PLAYER_CHARACTER := preload("res://scripts/actors/player_character.gd")
 const PINE_DIR := "res://art/characters/trees/pine/"
 
@@ -21,12 +24,28 @@ const GROUND_PATH := "path"
 const GROUND_DENSE_GRASS := "dense_grass"
 const GROUND_STONE_TILE := "stone_tile"
 const GROUND_WASTELAND := "wasteland"
+const GROUND_WATER := "water"
 const WALL_TILE_PATH := "res://art/generated/wall_tile.png"
 const ENTRANCE_X0 := 62      # 度假村入口（底边缺口）对应的列
 const ENTRANCE_X1 := 63
 const STREET_ROW := 40       # 村里的横向主街
 const STREET_X0 := 14
 const STREET_X1 := 102
+const WATER_DEFAULT_LEVEL := 0.86
+const WATER_DEPTH_CELLS := 5.0
+const WATER_NORTH_BANK_BLOCK_START := 2.0 / 3.0
+const WATER_OVERLAY_TILE_FOR_MASK := [
+	0, 14, 1, 2,
+	13, 3, 4, 5,
+	6, 15, 7, 8,
+	12, 9, 10, 11,
+]
+const WATER_NEIGHBOURS := [
+	Vector2i.LEFT,
+	Vector2i.RIGHT,
+	Vector2i.UP,
+	Vector2i.DOWN,
+]
 
 enum ViewMode { ROOF, INTERIOR, GROUND }   # 当前显示层：屋顶 / 屋内 / 地面
 
@@ -38,6 +57,13 @@ var ground: TileMapLayer
 var ground_lawn: TileMapLayer
 var ground_path: TileMapLayer
 var ground_misc: TileMapLayer
+var grass_field: GrassField
+var water_overlay: TileMapLayer
+var water_surface_overlay: TileMapLayer
+var water_field_texture: ImageTexture
+var water_level := WATER_DEFAULT_LEVEL
+var water_cell_count := 0
+var water_body_count := 0
 var decor: Node2D
 var buildings_root: Node2D
 var customers_root: Node2D
@@ -54,6 +80,9 @@ var occupancy: Dictionary = {}
 var view_mode: int = ViewMode.ROOF
 var show_roofs := true                  # 兼容旧工具：等价于 view_mode == ROOF
 var ground_types: Dictionary = {}      # cell -> 地面类型（不记录就是地图默认的普通草地）
+var water_cells: Dictionary = {}
+var water_body_anchor_by_cell: Dictionary = {}
+var water_body_flow_by_cell: Dictionary = {}
 var wall_cells: Dictionary = {}        # 度假村围墙占的格子
 var _astar: AStarGrid2D
 var _astar_dirty := true
@@ -64,18 +93,82 @@ var litter_cells: Dictionary = {}       # 垃圾：cell -> Sprite2D
 var litter_root: Node2D
 var staff_root: Node2D                   # 保洁工人等在场地上走动的员工
 var player_avatar: Node2D = null         # 玩家角色（常驻招待厅；自我操纵模式里由玩家控制）
+var _water_field_image: Image
+var _water_field_dirty := false
+var _water_field_rebuild_queued := false
+var _ground_season_id := ""
+var _grass_occlusion_refresh_queued := false
 
 
 func _ready() -> void:
 	add_to_group("world")
+	_initialize_water_fields()
 	_create_layers()
+	_apply_ground_season(SeasonCalendar.current_season_id())
+	if not SeasonCalendar.season_changed.is_connected(
+			_on_ground_season_changed):
+		SeasonCalendar.season_changed.connect(_on_ground_season_changed)
+	if not building_placed.is_connected(
+			_on_grass_occlusion_building_changed):
+		building_placed.connect(_on_grass_occlusion_building_changed)
+	if not building_removed.is_connected(
+			_on_grass_occlusion_building_changed):
+		building_removed.connect(_on_grass_occlusion_building_changed)
 	_init_ground_types()
 	_build_ground()
+	if grass_field != null:
+		grass_field.rebuild_from_world(self)
+	_rebuild_water_fields()
 	_build_walls()
 	_scatter_decorations()
 	_spawn_starter_buildings()
+	if grass_field != null:
+		grass_field.rebuild_building_occlusion(self)
 	_spawn_player_avatar()
 	set_process(true)      # 每帧推进店铺灯光
+
+
+func _on_ground_season_changed(info: Dictionary) -> void:
+	_apply_ground_season(str(info.get("season_id", "spring")))
+
+
+func _on_grass_occlusion_building_changed(_building: Building) -> void:
+	if _grass_occlusion_refresh_queued:
+		return
+	_grass_occlusion_refresh_queued = true
+	call_deferred("_refresh_grass_building_occlusion")
+
+
+func _refresh_grass_building_occlusion() -> void:
+	_grass_occlusion_refresh_queued = false
+	if grass_field != null:
+		grass_field.rebuild_building_occlusion(self)
+
+
+func _apply_ground_season(season_id: String) -> void:
+	var normalized := season_id \
+		if season_id in ["spring", "summer", "autumn", "winter"] \
+		else "spring"
+	var was_winter := _ground_season_id == "winter"
+	_ground_season_id = normalized
+	var lawn_source := ground.tile_set.get_source(
+		GROUND_LAWN_SOURCE_ID) as TileSetAtlasSource \
+		if ground != null and ground.tile_set != null else null
+	if lawn_source != null:
+		var seasonal_path := \
+			"res://art/characters/ground/grass_trimmed/color_%s.png" \
+			% normalized
+		var texture_path := seasonal_path \
+			if ResourceLoader.exists(seasonal_path) \
+			else "res://art/characters/ground/grass_trimmed/color.png"
+		lawn_source.texture = load(texture_path)
+	if grass_field != null:
+		grass_field.apply_season(normalized)
+	if was_winter != (_ground_season_id == "winter") \
+			and not water_cells.is_empty():
+		_mark_astar_cells(water_cells.keys())
+		_reachable_cache.clear()
+		_path_cells_cache.clear()
 
 
 func _spawn_player_avatar() -> void:
@@ -114,9 +207,25 @@ func _create_layers() -> void:
 	if ResourceLoader.exists(TILESET_PATH):
 		shared_tileset = load(TILESET_PATH)
 	ground = _make_ground_layer("GroundGrass", shared_tileset)
+	ground.visible = false
+	grass_field = GrassField.new()
+	grass_field.name = "GrassField"
+	map_layer_root.add_child(grass_field)
+	grass_field.configure(grid_size)
 	ground_lawn = _make_ground_layer("GroundLawn", shared_tileset)
 	ground_path = _make_ground_layer("GroundPath", shared_tileset)
 	ground_misc = _make_ground_layer("GroundMisc", shared_tileset)
+	ground_lawn.z_index = 2
+	ground_path.z_index = 2
+	ground_misc.z_index = 2
+	water_overlay = _make_ground_layer("WaterOverlay", shared_tileset)
+	water_overlay.position = Vector2(-CELL * 0.5, -CELL * 0.5)
+	water_overlay.z_index = 3
+	water_surface_overlay = _make_ground_layer(
+		"WaterSurfaceOverlay",
+		shared_tileset)
+	water_surface_overlay.position = Vector2(-CELL * 0.5, -CELL * 0.5)
+	water_surface_overlay.z_index = 4
 
 	outdoor_sort = Node2D.new()
 	outdoor_sort.name = "OutdoorYSort"
@@ -145,6 +254,7 @@ func _create_layers() -> void:
 	staff_root = outdoor_sort
 	walls_root = outdoor_sort
 	active_actor_sort = outdoor_sort
+	grass_field.attach_to_y_sort(outdoor_sort)
 
 	buildings_root = Node2D.new()
 	buildings_root.name = "Buildings"
@@ -200,9 +310,8 @@ func _build_ground() -> void:
 	if ground.tile_set == null:
 		push_warning("[World] 缺少地面 TileSet，先运行 tools/build_tileset.gd 生成。")
 		return
-	for y in range(grid_size.y):
-		for x in range(grid_size.x):
-			_paint_ground_tile(Vector2i(x, y))
+	for cell in ground_types.keys():
+		_paint_ground_tile(cell)
 
 
 func _init_ground_types() -> void:
@@ -232,10 +341,12 @@ func _paint_ground_tile(cell: Vector2i) -> void:
 	if ground.tile_set == null:
 		return
 	var kind := str(ground_types.get(cell, GROUND_WILD))
-	var tile_cfg := DataRegistry.ground_tile_config(kind)
-	var coords: Array = tile_cfg.get("coords", [3, 3])
 	for layer in [ground, ground_lawn, ground_path, ground_misc]:
 		(layer as TileMapLayer).erase_cell(cell)
+	if kind == GROUND_WILD:
+		return
+	var tile_cfg := DataRegistry.ground_tile_config(kind)
+	var coords: Array = tile_cfg.get("coords", [3, 3])
 	var target := ground
 	if kind == GROUND_PATH or kind == GROUND_STONE_TILE:
 		target = ground_path
@@ -250,13 +361,31 @@ func _paint_ground_tile(cell: Vector2i) -> void:
 func set_ground(cell: Vector2i, kind: String) -> void:
 	if cell.x < 0 or cell.y < 0 or cell.x >= grid_size.x or cell.y >= grid_size.y:
 		return
-	if occupancy.has(cell) and ground_kind_is_walkable(kind):
+	if is_wall(cell) or occupancy.has(cell):
 		return
+	if kind == GROUND_WATER:
+		if water_cells.has(cell):
+			return
+		water_cells[cell] = true
+		_refresh_grass_cells_around(cell)
+		_path_cells_cache.clear()
+		_mark_astar_cell(cell)
+		_queue_water_field_rebuild()
+		return
+	var removed_water := water_cells.erase(cell)
+	if removed_water:
+		_path_cells_cache.clear()
+		_mark_astar_cell(cell)
+		_queue_water_field_rebuild()
 	if kind == GROUND_WILD:
 		ground_types.erase(cell)
 	else:
 		ground_types[cell] = kind
 	_paint_ground_tile(cell)
+	if removed_water:
+		_refresh_grass_cells_around(cell)
+	elif grass_field != null:
+		grass_field.update_cell_from_world(self, cell)
 	_path_cells_cache.clear()
 	_mark_astar_cell(cell)
 
@@ -266,15 +395,22 @@ func ground_type(cell: Vector2i) -> String:
 
 
 func ground_kind_is_walkable(kind: String) -> bool:
-	return kind != GROUND_WILD and kind != GROUND_DENSE_GRASS and kind != GROUND_WASTELAND
+	return kind != GROUND_WILD \
+		and kind != GROUND_DENSE_GRASS \
+		and kind != GROUND_WASTELAND \
+		and kind != GROUND_WATER
 
 
 func can_paint_ground(cell: Vector2i, kind: String) -> bool:
 	if cell.x < 0 or cell.y < 0 or cell.x >= grid_size.x or cell.y >= grid_size.y:
 		return false
-	if is_wall(cell) or ground_type(cell) == kind:
+	if is_wall(cell):
 		return false
-	if occupancy.has(cell) and ground_kind_is_walkable(kind):
+	if kind == GROUND_WATER:
+		return not water_cells.has(cell) and not occupancy.has(cell)
+	if water_cells.has(cell):
+		return true
+	if ground_type(cell) == kind or occupancy.has(cell):
 		return false
 	return true
 
@@ -282,6 +418,8 @@ func can_paint_ground(cell: Vector2i, kind: String) -> bool:
 func is_walkable(cell: Vector2i) -> bool:
 	if cell.x < 0 or cell.y < 0 or cell.x >= grid_size.x or cell.y >= grid_size.y:
 		return false
+	if water_cells.has(cell):
+		return is_winter_ice_enabled()
 	var kind := ground_type(cell)
 	if not ground_kind_is_walkable(kind):
 		return false
@@ -291,6 +429,10 @@ func is_walkable(cell: Vector2i) -> bool:
 
 
 func ground_kind_name(cell: Vector2i) -> String:
+	if water_cells.has(cell):
+		if is_winter_ice_enabled():
+			return "冰面（可行走 / 不可建造）"
+		return "水地块（覆盖原地块 / 不可行走 / 不可建造）"
 	match ground_type(cell):
 		GROUND_PATH:
 			return "地砖"
@@ -304,6 +446,250 @@ func ground_kind_name(cell: Vector2i) -> String:
 			return "荒地（不可建造 / 不可行走）"
 		_:
 			return "草地"
+
+
+func is_water_cell(cell: Vector2i) -> bool:
+	return water_cells.has(cell)
+
+
+func is_winter_ice_enabled() -> bool:
+	return _ground_season_id == "winter"
+
+
+func is_ice_cell(cell: Vector2i) -> bool:
+	return is_winter_ice_enabled() and water_cells.has(cell)
+
+
+func is_ice_at(world_position: Vector2) -> bool:
+	return is_ice_cell(world_to_cell(world_position))
+
+
+func is_water_north_bank_cell(cell: Vector2i) -> bool:
+	return water_cells.has(cell + Vector2i.DOWN)
+
+
+func is_water_north_bank_blocked_at(world_position: Vector2) -> bool:
+	if is_winter_ice_enabled():
+		return false
+	var cell := world_to_cell(world_position)
+	if not is_water_north_bank_cell(cell):
+		return false
+	var local_y := world_position.y - float(cell.y * CELL)
+	return local_y >= float(CELL) * WATER_NORTH_BANK_BLOCK_START
+
+
+func clear_water_cell(cell: Vector2i) -> bool:
+	if not water_cells.erase(cell):
+		return false
+	_refresh_grass_cells_around(cell)
+	_path_cells_cache.clear()
+	_mark_astar_cell(cell)
+	_queue_water_field_rebuild()
+	return true
+
+
+func _refresh_grass_cells_around(cell: Vector2i) -> void:
+	if grass_field == null:
+		return
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			grass_field.update_cell_from_world(
+				self,
+				cell + Vector2i(dx, dy))
+	grass_field.rebuild_regions_around(cell, 1)
+
+
+# ---------- 可建造水域 ----------
+
+func _initialize_water_fields() -> void:
+	_water_field_image = Image.create(
+		grid_size.x,
+		grid_size.y,
+		false,
+		Image.FORMAT_RGBA8)
+	_water_field_image.fill(Color(0.0, 0.0, 0.0, 0.0))
+	water_field_texture = ImageTexture.create_from_image(
+		_water_field_image)
+
+
+func set_water_level(value: float) -> void:
+	var next_level := clampf(value, 0.12, 1.0)
+	if is_equal_approx(water_level, next_level):
+		return
+	water_level = next_level
+	water_level_changed.emit(water_level)
+
+
+func water_body_id_at(cell: Vector2i) -> Vector2i:
+	return water_body_anchor_by_cell.get(
+		cell,
+		Vector2i(-9999, -9999))
+
+
+func water_body_flow_at(cell: Vector2i) -> Vector2:
+	return water_body_flow_by_cell.get(cell, Vector2.RIGHT)
+
+
+func _queue_water_field_rebuild() -> void:
+	_water_field_dirty = true
+	if _water_field_rebuild_queued:
+		return
+	_water_field_rebuild_queued = true
+	call_deferred("_rebuild_water_fields_deferred")
+
+
+func _rebuild_water_fields_deferred() -> void:
+	_water_field_rebuild_queued = false
+	if _water_field_dirty:
+		_rebuild_water_fields()
+
+
+func _rebuild_water_fields() -> void:
+	_water_field_dirty = false
+	water_body_anchor_by_cell.clear()
+	water_body_flow_by_cell.clear()
+	water_cell_count = water_cells.size()
+	water_body_count = 0
+	if water_cell_count <= 0:
+		_water_field_image.fill(Color(0.0, 0.0, 0.0, 0.0))
+		water_field_texture.update(_water_field_image)
+		_refresh_water_overlay_tiles()
+		water_fields_changed.emit()
+		return
+	var shore_distance := _water_shore_distances()
+	var visited: Dictionary = {}
+	for start_value in water_cells.keys():
+		var start: Vector2i = start_value
+		if visited.has(start):
+			continue
+		var body_cells: Array[Vector2i] = []
+		var queue: Array[Vector2i] = [start]
+		visited[start] = true
+		var head := 0
+		while head < queue.size():
+			var cell := queue[head]
+			head += 1
+			body_cells.append(cell)
+			for direction in WATER_NEIGHBOURS:
+				var neighbour: Vector2i = cell + direction
+				if not water_cells.has(neighbour) \
+						or visited.has(neighbour):
+					continue
+				visited[neighbour] = true
+				queue.append(neighbour)
+		var anchor := _water_body_anchor(body_cells)
+		var bounds := _water_body_bounds(body_cells)
+		var flow := Vector2.RIGHT \
+			if bounds.size.x >= bounds.size.y else Vector2.DOWN
+		for cell in body_cells:
+			water_body_anchor_by_cell[cell] = anchor
+			water_body_flow_by_cell[cell] = flow
+		water_body_count += 1
+	_water_field_image.fill(Color(0.0, 0.0, 0.0, 0.0))
+	for cell_value in water_cells.keys():
+		var cell: Vector2i = cell_value
+		var distance := float(shore_distance.get(cell, 0))
+		var normalized := clampf(
+			distance / WATER_DEPTH_CELLS,
+			0.0,
+			1.0)
+		# 岸边高、水心低：水位下降时，先露出浅水边缘，湖心仍保留水体。
+		var bed_height := lerpf(0.92, 0.20, normalized)
+		var flow: Vector2 = water_body_flow_by_cell.get(
+			cell,
+			Vector2.RIGHT)
+		_water_field_image.set_pixel(
+			cell.x,
+			cell.y,
+			Color(
+				1.0,
+				bed_height,
+				flow.x * 0.5 + 0.5,
+				flow.y * 0.5 + 0.5))
+	water_field_texture.update(_water_field_image)
+	_refresh_water_overlay_tiles()
+	water_fields_changed.emit()
+
+
+func _water_shore_distances() -> Dictionary:
+	var distance: Dictionary = {}
+	var queue: Array[Vector2i] = []
+	for cell_value in water_cells.keys():
+		var cell: Vector2i = cell_value
+		for direction in WATER_NEIGHBOURS:
+			if water_cells.has(cell + direction):
+				continue
+			distance[cell] = 0
+			queue.append(cell)
+			break
+	if queue.is_empty():
+		for cell_value in water_cells.keys():
+			distance[cell_value] = 0
+		return distance
+	var head := 0
+	while head < queue.size():
+		var cell := queue[head]
+		head += 1
+		var next_distance := int(distance[cell]) + 1
+		for direction in WATER_NEIGHBOURS:
+			var neighbour: Vector2i = cell + direction
+			if not water_cells.has(neighbour) or distance.has(neighbour):
+				continue
+			distance[neighbour] = next_distance
+			queue.append(neighbour)
+	return distance
+
+
+func _water_body_anchor(cells: Array[Vector2i]) -> Vector2i:
+	var anchor := cells[0]
+	for cell in cells:
+		if cell.y < anchor.y \
+				or (cell.y == anchor.y and cell.x < anchor.x):
+			anchor = cell
+	return anchor
+
+
+func _water_body_bounds(cells: Array[Vector2i]) -> Rect2i:
+	var minimum := cells[0]
+	var maximum := cells[0]
+	for cell in cells:
+		minimum.x = mini(minimum.x, cell.x)
+		minimum.y = mini(minimum.y, cell.y)
+		maximum.x = maxi(maximum.x, cell.x)
+		maximum.y = maxi(maximum.y, cell.y)
+	return Rect2i(minimum, maximum - minimum + Vector2i.ONE)
+
+
+func _refresh_water_overlay_tiles() -> void:
+	if water_overlay == null:
+		return
+	water_overlay.clear()
+	if water_surface_overlay != null:
+		water_surface_overlay.clear()
+	for tile_y in range(0, grid_size.y + 1):
+		for tile_x in range(0, grid_size.x + 1):
+			var mask := 0
+			if water_cells.has(Vector2i(tile_x - 1, tile_y - 1)):
+				mask |= 1
+			if water_cells.has(Vector2i(tile_x, tile_y - 1)):
+				mask |= 2
+			if water_cells.has(Vector2i(tile_x - 1, tile_y)):
+				mask |= 4
+			if water_cells.has(Vector2i(tile_x, tile_y)):
+				mask |= 8
+			if mask == 0:
+				continue
+			var tile_index: int = WATER_OVERLAY_TILE_FOR_MASK[mask]
+			water_overlay.set_cell(
+				Vector2i(tile_x, tile_y),
+				6,
+				Vector2i(tile_index % 4, int(tile_index / 4)))
+			if water_surface_overlay != null:
+				# 水面与河床共用连接拓扑，仅由材质决定各自显示内容。
+				water_surface_overlay.set_cell(
+					Vector2i(tile_x, tile_y),
+					6,
+					Vector2i(tile_index % 4, int(tile_index / 4)))
 
 
 # ---------- 寻路 ----------
@@ -714,7 +1100,9 @@ func can_place(cell: Vector2i, footprint: Vector2i) -> bool:
 		return false
 	for y in range(cell.y, cell.y + footprint.y):
 		for x in range(cell.x, cell.x + footprint.x):
-			if ground_type(Vector2i(x, y)) == GROUND_WASTELAND:
+			var target_cell := Vector2i(x, y)
+			var kind := ground_type(target_cell)
+			if kind == GROUND_WASTELAND or water_cells.has(target_cell):
 				return false
 	return is_area_free(cell, footprint)
 
@@ -1151,22 +1539,63 @@ func save_data() -> Dictionary:
 	var ground_save: Array = []
 	for c in ground_types.keys():
 		ground_save.append({"cell": [c.x, c.y], "kind": str(ground_types[c])})
-	return {"buildings": list, "view_mode": view_mode, "show_roofs": show_roofs, "ground": ground_save}
+	var water_save: Array = []
+	for cell_value in water_cells.keys():
+		var cell: Vector2i = cell_value
+		water_save.append([cell.x, cell.y])
+	return {
+		"buildings": list,
+		"view_mode": view_mode,
+		"show_roofs": show_roofs,
+		"ground": ground_save,
+		"water": {
+			"level": water_level,
+			"cells": water_save,
+		},
+	}
 
 
 func load_data(d: Dictionary) -> void:
 	_begin_buildings_batch()
 	clear_buildings()
 	_init_ground_types()
+	water_cells.clear()
+	var water_saved: Variant = d.get("water", {})
+	if water_saved is Dictionary:
+		set_water_level(float((water_saved as Dictionary).get(
+			"level",
+			WATER_DEFAULT_LEVEL)))
+	else:
+		set_water_level(WATER_DEFAULT_LEVEL)
 	var ground_save: Array = d.get("ground", [])
 	if not ground_save.is_empty():
 		ground_types.clear()
 		for entry in ground_save:
 			var c: Array = entry.get("cell", [0, 0])
-			ground_types[Vector2i(int(c[0]), int(c[1]))] = str(entry.get("kind", GROUND_WILD))
-		for y in range(grid_size.y):
-			for x in range(grid_size.x):
-				_paint_ground_tile(Vector2i(x, y))
+			var cell := Vector2i(int(c[0]), int(c[1]))
+			var kind := str(entry.get("kind", GROUND_WILD))
+			# 旧存档把水存成 ground kind；迁移为独立覆盖层。
+			if kind == GROUND_WATER:
+				water_cells[cell] = true
+			else:
+				ground_types[cell] = kind
+		for layer in [ground, ground_lawn, ground_path, ground_misc]:
+			(layer as TileMapLayer).clear()
+		for cell in ground_types.keys():
+			_paint_ground_tile(cell)
+	if water_saved is Dictionary:
+		var water_cells_saved: Variant = (water_saved as Dictionary).get(
+			"cells",
+			[])
+		if water_cells_saved is Array:
+			for cell_value in water_cells_saved:
+				if cell_value is Array and (cell_value as Array).size() >= 2:
+					var cell_arr: Array = cell_value
+					water_cells[Vector2i(
+						int(cell_arr[0]),
+						int(cell_arr[1]))] = true
+	if grass_field != null:
+		grass_field.rebuild_from_world(self)
 	_astar_dirty = true
 	for entry in d.get("buildings", []):
 		var cell_arr: Array = entry.get("cell", [0, 0])
@@ -1179,4 +1608,5 @@ func load_data(d: Dictionary) -> void:
 		set_roof_mode(bool(d.get("show_roofs", true)))      # 旧存档兼容
 	if player_avatar != null and is_instance_valid(player_avatar):
 		player_avatar.reset_to_reception()   # 读档后角色回招待厅，新的一天从厅里开始
+	_rebuild_water_fields()
 	_end_buildings_batch()

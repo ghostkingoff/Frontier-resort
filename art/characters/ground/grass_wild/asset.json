@@ -12,12 +12,21 @@
     "specular.png": "44256e200adc1b2c1d9630d60e6a2b73895812b4b36bb99696e206ebbe2092c2",
     "occlusion.png": "2259066c3e6e8fb603c9e17006c0ad60189c686c5f0d1d5ea09ea4e145ad8d03"
   },
+  "seasonal_color_maps": {
+    "spring": "4995b7cfa14c8dfa5e6e31b16157f6ddd8b28f18f299cab4305046ef0b109613",
+    "summer": "665d99ddfb1f86a50c0cc52884ed81128da0d265aeec259177fd69d48804316c",
+    "autumn": "f6cef3f40cef1816d9ef89d87f444ab7d807eb7602c7cb819ef370f12f410e6d",
+    "winter": "bb8829fc77fd02f6726ecf418ccf0e6e626da7bcbc6f424a83f2674552de87a3"
+  },
   "source_hashes": {
     "glass1.aseprite": "b6db3c7fc95915ec772e0acb193a098201dbae6840f7daf774dcab9de046a69b",
     "glass1.png": "913d302b26510d65350e138d15d5ecd1209d51c9b1e4383effbca1671553a833",
     "grass1_lighting/grass1.png": "4995b7cfa14c8dfa5e6e31b16157f6ddd8b28f18f299cab4305046ef0b109613",
     "grass1_lighting/grass1_n.png": "ea5d0138018eb0e5ada84a3591bdffde7d5f6f2283259f482fe1dc358154c183",
     "grass1_lighting/grass1_o.png": "2259066c3e6e8fb603c9e17006c0ad60189c686c5f0d1d5ea09ea4e145ad8d03",
-    "grass1_lighting/grass1_s.png": "44256e200adc1b2c1d9630d60e6a2b73895812b4b36bb99696e206ebbe2092c2"
+    "grass1_lighting/grass1_s.png": "44256e200adc1b2c1d9630d60e6a2b73895812b4b36bb99696e206ebbe2092c2",
+    "草地_冬天枯萎.aseprite": "1780cef2bf7584b95eb388d225c38ae71aad1b039cf973297ea7c2456e04b640",
+    "草地_夏天青绿.aseprite": "fdb0a9e25b34a312f788631299dfde395c91be43f84728cc74d0508ef30699d4",
+    "草地_秋天泛黄.aseprite": "1d429801887731586ca8079f7e5667ec7f3b0ae8e94096c211843e73ec744bb7"
   }
 }

@@ -43,30 +43,30 @@
       "fade_in_hours": 0.75,
       "fade_out_hours": 0.75,
       "small": {
-        "duration_hours": [1.0, 4.0],
-        "sky_energy_factor": 0.80,
-        "sun_energy_factor": 0.18,
-        "exposure_factor": 0.92,
-        "shadow_alpha_factor": 0.22,
-        "cloud_coverage": 0.64,
-        "intensity": 0.33
-      },
-      "medium": {
-        "duration_hours": [2.0, 8.0],
-        "sky_energy_factor": 0.72,
-        "sun_energy_factor": 0.12,
-        "exposure_factor": 0.86,
-        "shadow_alpha_factor": 0.15,
-        "cloud_coverage": 0.78,
-        "intensity": 0.66
-      },
-      "large": {
         "duration_hours": [4.0, 18.0],
         "sky_energy_factor": 0.66,
         "sun_energy_factor": 0.06,
         "exposure_factor": 0.82,
         "shadow_alpha_factor": 0.08,
         "cloud_coverage": 0.92,
+        "intensity": 1.0
+      },
+      "medium": {
+        "duration_hours": [5.0, 20.0],
+        "sky_energy_factor": 0.60,
+        "sun_energy_factor": 0.04,
+        "exposure_factor": 0.78,
+        "shadow_alpha_factor": 0.06,
+        "cloud_coverage": 0.96,
+        "intensity": 1.0
+      },
+      "large": {
+        "duration_hours": [6.0, 24.0],
+        "sky_energy_factor": 0.54,
+        "sun_energy_factor": 0.02,
+        "exposure_factor": 0.74,
+        "shadow_alpha_factor": 0.04,
+        "cloud_coverage": 0.99,
         "intensity": 1.0
       }
     },

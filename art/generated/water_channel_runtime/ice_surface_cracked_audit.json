@@ -1,0 +1,45 @@
+{
+	"background": "#1F4D75",
+	"grid_cells": [
+		24,
+		28
+	],
+	"line_color": "#E0F5FF",
+	"line_coverage": 0.245890299479167,
+	"line_pixels": 169204,
+	"mean_alpha": 0.0454219636462984,
+	"mirrored": true,
+	"output_size": [
+		768,
+		896
+	],
+	"pixel_aligned": true,
+	"pixel_quantization": 0.125,
+	"sample_shifts": [
+		[
+			0,
+			0
+		],
+		[
+			97,
+			113
+		],
+		[
+			211,
+			277
+		],
+		[
+			53,
+			359
+		]
+	],
+	"seam_max_error": 0.0,
+	"seam_mean_error": 0.0,
+	"source": "res://art/source/water/ice_crack_reference.webp",
+	"source_size": [
+		213,
+		241
+	],
+	"tile_size": 32,
+	"tileable": true
+}

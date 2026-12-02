@@ -11,6 +11,8 @@ const SOURCE_TILES: Array[String] = [
 	"res://art/placeholders/tiles/ninja_dense_grass_2x.png",
 	"res://art/characters/ground/grass_trimmed/color.png",
 	"res://art/placeholders/tiles/ninja_wasteland_2x.png",
+	"res://art/generated/water_tutorial_no_bank/water_bed_no_bank.png",
+	"res://art/generated/water_channel_runtime/river_bed_atlas_runtime.png",
 ]
 
 
@@ -27,7 +29,12 @@ func _initialize() -> void:
 		var source := TileSetAtlasSource.new()
 		source.texture = tex
 		source.texture_region_size = TILE_SIZE
-		source.create_tile(Vector2i.ZERO)
+		if source_id == 6:
+			for tile_y in range(4):
+				for tile_x in range(4):
+					source.create_tile(Vector2i(tile_x, tile_y))
+		else:
+			source.create_tile(Vector2i.ZERO)
 		tileset.add_source(source, source_id)
 	DirAccess.make_dir_recursive_absolute("res://art/generated")
 	var err := ResourceSaver.save(tileset, OUT)

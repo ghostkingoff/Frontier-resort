@@ -1,0 +1,49 @@
+{
+	"cropped": false,
+	"height_scale": 0.707106781186548,
+	"output_size": [
+		512,
+		362
+	],
+	"source_size": [
+		512,
+		512
+	],
+	"textures": {
+		"puddle_shape": {
+			"file": "puddle_shape_noise.png",
+			"role": "rain puddle generation mask",
+			"seam": {
+				"max": 0.984313725493848,
+				"mean": 0.050749316420225
+			}
+		},
+		"reflection_distortion": {
+			"file": "water_reflection_noise.png",
+			"role": "reflection UV gradient distortion",
+			"seam": {
+				"max": 0.0666666626930237,
+				"mean": 0.017144523737089
+			}
+		},
+		"water_highlight": {
+			"file": "water_highlight_flipbook.png",
+		"morph_rate": 10.0,
+			"frame_count": 16,
+			"frame_size": [
+				256,
+				181
+			],
+			"grid": [
+				4,
+				4
+			],
+		"runtime_mode": "continuous_morph_no_frame_stepping",
+			"role": "16-frame looping deep-water caustic highlight",
+			"seam": {
+				"max": 0.988235294818878,
+				"mean": 0.0486718727758839
+			}
+		}
+	}
+}

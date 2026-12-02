@@ -17,6 +17,10 @@ const BODY_RECT := Rect2(-9.5, 1.5, 19.0, 14.0)
 const HIGH_LIGHT_MASK := 8
 const PLAYER_SURFACE_SHADER := preload("res://shaders/lighting/player_surface.gdshader")
 const SURFACE_DIR := "res://art/characters/player/star2a/"
+const ICE_SPEED_MULT := 2.0 / 3.0
+const ICE_ACCELERATION := 220.0
+const ICE_FRICTION := 55.0
+const ICE_STOP_SPEED := 0.5
 const MAX_STEP := 8.0              # 单次推进的像素上限（高倍速下不会一帧跨过整格）
 
 var world: Node2D = null
@@ -42,6 +46,7 @@ var _walk_clock := 0.0
 var _idle_blink_clock := 0.0
 var _idle_blink_left := 0.0
 var _moving_this_frame := false
+var _ice_velocity := Vector2.ZERO
 var _facing := 0                   # 朝向：0 下 1 上 2 左 3 右（和走路图的列一致）
 
 
@@ -126,6 +131,7 @@ func _build_label() -> void:
 
 func set_controlled(on: bool) -> void:
 	controlled = on
+	_ice_velocity = Vector2.ZERO
 	_walk_clock = 0.0
 	_moving_this_frame = false
 	_idle_blink_clock = 0.0
@@ -165,6 +171,8 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		dir.y += 1.0
 	if dir == Vector2.ZERO:
+		if _has_ice_motion():
+			move_step(Vector2.ZERO, delta)
 		_tick_idle_animation(idle_delta)
 		return
 	move_step(dir.normalized(), delta)
@@ -174,9 +182,15 @@ func _process(delta: float) -> void:
 func move_step(dir: Vector2, delta: float) -> void:
 	# 走一小步（单独抽出来方便冒烟测试）。碰撞按「身体框」判定：
 	# 走不通的轴不动（可以沿墙滑）；每一步最多 8 像素，避免高倍速下一帧跨格。
+	var scaled_delta := delta * GameClock.time_scale()
+	if not inside_reception and _is_on_ice():
+		_move_on_ice(dir.normalized() if dir != Vector2.ZERO else Vector2.ZERO,
+			scaled_delta, delta)
+		return
+	_ice_velocity = Vector2.ZERO
 	if dir == Vector2.ZERO:
 		return
-	var remaining := SPEED * speed_multiplier * delta * GameClock.time_scale()
+	var remaining := SPEED * speed_multiplier * scaled_delta
 	if inside_reception:
 		var target := global_position + dir * remaining
 		target = Vector2(
@@ -203,6 +217,64 @@ func move_step(dir: Vector2, delta: float) -> void:
 	_animate(dir, delta)
 
 
+func _is_on_ice() -> bool:
+	if world == null or not world.has_method("is_ice_at"):
+		return false
+	return bool(world.call("is_ice_at", global_position))
+
+
+func has_ice_velocity() -> bool:
+	return not _ice_velocity.is_zero_approx()
+
+
+func current_ice_velocity() -> Vector2:
+	return _ice_velocity
+
+
+func _has_ice_motion() -> bool:
+	return _is_on_ice() or has_ice_velocity()
+
+
+func _move_on_ice(
+		dir: Vector2,
+		scaled_delta: float,
+		animation_delta: float) -> void:
+	var target_speed := SPEED * speed_multiplier * ICE_SPEED_MULT
+	var target_velocity := dir * target_speed
+	var rate := ICE_ACCELERATION if dir != Vector2.ZERO else ICE_FRICTION
+	_ice_velocity = _ice_velocity.move_toward(
+		target_velocity,
+		rate * scaled_delta)
+	if _ice_velocity.length() <= ICE_STOP_SPEED:
+		_ice_velocity = Vector2.ZERO
+	if _ice_velocity == Vector2.ZERO:
+		return
+	var move_vector := _ice_velocity * scaled_delta
+	var remaining := move_vector.length()
+	var move_dir := move_vector.normalized()
+	var guard := 0
+	while remaining > 0.001 and guard < 24:
+		guard += 1
+		var chunk := minf(remaining, MAX_STEP)
+		remaining -= chunk
+		var from := global_position
+		var target := from + move_dir * chunk
+		var moved := from
+		if _can_stand(Vector2(target.x, from.y)):
+			moved.x = target.x
+		else:
+			_ice_velocity.x = 0.0
+		if _can_stand(Vector2(moved.x, target.y)):
+			moved.y = target.y
+		else:
+			_ice_velocity.y = 0.0
+		if moved.is_equal_approx(from):
+			break
+		global_position = moved
+	if not _ice_velocity.is_zero_approx():
+		_animate(_ice_velocity.normalized(), animation_delta)
+
+
 func _can_stand(at: Vector2) -> bool:
 	# 只判定「下半身框」（俯视角）：四个角都要落在可行走的格子上。
 	# 往上走时上半身允许越出格子；往下走时脚不会伸进不可行走的地砖。
@@ -218,7 +290,9 @@ func _can_stand(at: Vector2) -> bool:
 
 func _cell_walkable(at: Vector2) -> bool:
 	var cell: Vector2i = world.world_to_cell(at)
-	return world.is_walkable(cell) and not world.wall_cells.has(cell)
+	return world.is_walkable(cell) \
+		and not world.wall_cells.has(cell) \
+		and not world.is_water_north_bank_blocked_at(at)
 
 
 func _animate(dir: Vector2, delta: float) -> void:
@@ -354,6 +428,7 @@ func enter_reception() -> void:
 	var reception: Building = world.reception()
 	if reception == null:
 		return
+	_ice_velocity = Vector2.ZERO
 	inside_reception = true
 	_inside_rect = Rect2(reception.global_position, Vector2(reception.footprint) * 32.0).grow(-10.0)
 	reparent(reception.interior, true)
@@ -368,6 +443,7 @@ func leave_reception() -> void:
 	var reception: Building = world.reception()
 	if reception == null:
 		return
+	_ice_velocity = Vector2.ZERO
 	inside_reception = false
 	reparent(world.customers_root, true)
 	_apply_player_light_mask(1)
@@ -376,6 +452,7 @@ func leave_reception() -> void:
 
 
 func detach_to(at: Vector2) -> void:
+	_ice_velocity = Vector2.ZERO
 	# 招待厅被拆/清场时调用：从楼里挪出来，别跟着一起被释放
 	inside_reception = false
 	if world != null:

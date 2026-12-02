@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import shutil
 import struct
+import subprocess
 import sys
 import zlib
 from pathlib import Path
@@ -20,12 +21,13 @@ SOURCE_GROUND_ROOT = ROOT / "art" / "source" / "ground"
 RUNTIME_GROUND_ROOT = ROOT / "art" / "characters" / "ground"
 EXTERNAL_ROOT = Path(r"E:\素材\aseprite\build")
 EXTERNAL_LAYER_ROOT = Path(r"E:\素材\aseprite\layer")
+ASEPRITE_EXE = Path(r"E:\SteamLibrary\steamapps\common\Aseprite\Aseprite.exe")
 
 ASSETS = {
     "lodge_ordinary": {
         "source_dir": EXTERNAL_ROOT / "基础度假屋",
         "aseprite": "PuTongDuJiaWu.aseprite",
-        "lighting_dir": "PuTongDuJiaWu_layers_lighting",
+        "lighting_dir": "基础度假屋",
         "proxy": "PuTongDuJiaWu_3DShadowProxy_v3.blend",
         "proxy_footprint_px": (146.0, 98.09375),
         "proxy_scale": 32.0,
@@ -43,7 +45,7 @@ ASSETS = {
     "shop_general": {
         "source_dir": EXTERNAL_ROOT / "小商店",
         "aseprite": "build1.aseprite",
-        "lighting_dir": "build1_lighting",
+        "lighting_dir": "小商店",
         "proxy": "Build1_3DShadowProxy.blend",
         "proxy_footprint_px": (176.0, 118.25),
         "proxy_scale": 32.0,
@@ -60,10 +62,25 @@ ASSETS = {
     "shop_small": {
         "source_dir": EXTERNAL_ROOT / "小型超市",
         "aseprite": "ChaoShi1.aseprite",
-        "lighting_dir": "ChaoShi1_lighting",
+        "lighting_dir": "小型超市",
         "proxy": "ChaoShi1_3DShadowProxy_v2.blend",
         "proxy_footprint_px": (192.0, 128.0),
         "proxy_scale": 32.0,
+        "expected_layers": {
+            "layer",
+            "interior",
+            "portal",
+            "canwalk",
+            "wall",
+            "roof",
+            "light",
+        },
+    },
+    "food_dessert": {
+        "source_dir": EXTERNAL_ROOT / "甜品店",
+        "aseprite": "甜品店.aseprite",
+        "lighting_dir": "甜品店",
+        "proxy": None,
         "expected_layers": {
             "layer",
             "interior",
@@ -123,6 +140,16 @@ REQUIRED_LIGHTING_MAPS = {
         "roof_s.png",
         "roof_o.png",
     },
+    "food_dessert": {
+        "wall.png",
+        "wall_n.png",
+        "wall_s.png",
+        "wall_o.png",
+        "roof.png",
+        "roof_n.png",
+        "roof_s.png",
+        "roof_o.png",
+    },
     "street_lamp": {
         "wall.png",
         "wall_n.png",
@@ -155,6 +182,12 @@ GROUND_ASSETS = {
         "normal_map": "grass1_n.png",
         "specular_map": "grass1_s.png",
         "occlusion_map": "grass1_o.png",
+        "season_sources": {
+            "spring": {"png": "grass1_lighting/grass1.png"},
+            "summer": {"aseprite": "草地_夏天青绿.aseprite"},
+            "autumn": {"aseprite": "草地_秋天泛黄.aseprite"},
+            "winter": {"aseprite": "草地_冬天枯萎.aseprite"},
+        },
     },
     "grass_trimmed": {
         "source_dir": EXTERNAL_LAYER_ROOT / "修剪草坪",
@@ -165,6 +198,12 @@ GROUND_ASSETS = {
         "normal_map": "grass_trim_n.png",
         "specular_map": "grass_trim_s.png",
         "occlusion_map": "grass_trim_o.png",
+        "season_sources": {
+            "spring": {"png": "grass_trim_lighting/grass_trim.png"},
+            "summer": {"aseprite": "修剪草坪_夏天青绿.aseprite"},
+            "autumn": {"aseprite": "修剪草坪_秋天泛黄.aseprite"},
+            "winter": {"aseprite": "修剪草坪_冬天枯萎.aseprite"},
+        },
     },
 }
 
@@ -462,12 +501,6 @@ def import_asset(asset_id: str, spec: dict) -> dict:
         "runtime_dir": str(runtime_target.relative_to(ROOT)).replace("\\", "/"),
         "canvas": layer_metadata["canvas"],
         "layers": layer_metadata["layers"],
-        "proxy_source": str(
-            (source_target / spec["proxy"]).relative_to(ROOT)
-        ).replace("\\", "/"),
-        "proxy_runtime": str(
-            (runtime_target / "shadow_proxy.glb").relative_to(ROOT)
-        ).replace("\\", "/"),
         "lighting_maps": {
             str(path.relative_to(lighting_target)).replace("\\", "/"): file_hash(path)
             for path in sorted(lighting_target.glob("*.png"))
@@ -477,6 +510,13 @@ def import_asset(asset_id: str, spec: dict) -> dict:
             for path in sorted(source_files)
         },
     }
+    if spec.get("proxy"):
+        manifest["proxy_source"] = str(
+            (source_target / spec["proxy"]).relative_to(ROOT)
+        ).replace("\\", "/")
+        manifest["proxy_runtime"] = str(
+            (runtime_target / "shadow_proxy.glb").relative_to(ROOT)
+        ).replace("\\", "/")
     proxy_metadata_path = runtime_target / "shadow_proxy.json"
     proxy_metadata = None
     if proxy_metadata_path.is_file():
@@ -566,6 +606,40 @@ def import_ground_asset(asset_id: str, spec: dict) -> dict:
     for relative_source, runtime_name in copies.items():
         shutil.copy2(source_target / relative_source, runtime_target / runtime_name)
 
+    seasonal_maps: dict[str, str] = {}
+    for season_id, season_spec in spec["season_sources"].items():
+        runtime_name = f"color_{season_id}.png"
+        runtime_path = runtime_target / runtime_name
+        if "png" in season_spec:
+            source_png = source_target / season_spec["png"]
+            if source_png.resolve() != runtime_path.resolve():
+                shutil.copy2(source_png, runtime_path)
+        else:
+            if not ASEPRITE_EXE.is_file():
+                raise FileNotFoundError(f"missing Aseprite CLI: {ASEPRITE_EXE}")
+            source_aseprite = source_target / season_spec["aseprite"]
+            result = subprocess.run(
+                [
+                    str(ASEPRITE_EXE),
+                    "--batch",
+                    str(source_aseprite),
+                    "--crop",
+                    "0,0,32,32",
+                    "--save-as",
+                    str(runtime_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode != 0 or not runtime_path.is_file():
+                raise RuntimeError(
+                    f"{asset_id}/{season_id}: Aseprite export failed: "
+                    f"{result.stdout} {result.stderr}"
+                )
+        seasonal_maps[season_id] = file_hash(runtime_path)
+    shutil.copy2(runtime_target / "color_spring.png", runtime_target / "color.png")
+
     source_files = [path for path in source_target.rglob("*") if path.is_file()]
     manifest = {
         "asset_id": asset_id,
@@ -581,6 +655,7 @@ def import_ground_asset(asset_id: str, spec: dict) -> dict:
                 "occlusion.png",
             ]
         },
+        "seasonal_color_maps": seasonal_maps,
         "source_hashes": {
             str(path.relative_to(source_target)).replace("\\", "/"): file_hash(path)
             for path in sorted(source_files)

@@ -421,6 +421,29 @@ func _run_build_checks() -> void:
 		and ResourceLoader.exists(str(general_layers.get("walk_mask", ""))) \
 		and ResourceLoader.exists(str(general_layers.get("shadow_proxy", "")))
 	checks.append("小商店建筑与 3D 代理资源：%s" % str(general_asset_ok))
+	var dessert_layers: Dictionary = DataRegistry.get_building(
+		"food_dessert").get("sprite_layers", {})
+	var dessert_required := [
+		"ground",
+		"wall",
+		"roof",
+		"interior",
+		"walk_mask",
+		"portal_mask",
+		"light_mask",
+		"wall_normal",
+		"roof_normal",
+		"portal_config",
+	]
+	var dessert_missing: Array[String] = []
+	for key in dessert_required:
+		var path := str(dessert_layers.get(key, ""))
+		if path == "" or not ResourceLoader.exists(path):
+			dessert_missing.append(key)
+	checks.append("甜点店一层式分层素材与门灯配置：%s%s" % [
+		str(dessert_missing.is_empty()),
+		"" if dessert_missing.is_empty() else "（缺少 %s）" % str(dessert_missing),
+	])
 	var roam_probe := Customer.new()
 	world.customers_root.add_child(roam_probe)
 	roam_probe.setup(DataRegistry.customer_types[0], world, world.random_entrance())
@@ -1038,14 +1061,29 @@ func _run_ground_checks() -> void:
 	var stone_tile := Vector2i(6, 20)
 	var trimmed_lawn := Vector2i(7, 20)
 	world.set_ground(trimmed_lawn, World.GROUND_LAWN)
-	var wild_source: int = world.ground.get_cell_source_id(wild)
 	var trimmed_source: int = world.ground_lawn.get_cell_source_id(trimmed_lawn)
-	checks.append("新版草地分层：草地源 %d｜修剪草坪源 %d｜草地层残留 %s｜独立光照材质 %s" % [
-		wild_source,
+	var continuous_grass_ok: bool = world.grass_field != null \
+		and world.grass_field.is_cell_eligible(wild) \
+		and not world.ground.visible \
+		and world.ground.get_used_cells().is_empty()
+	checks.append("新版草地分层：连续草场 %s｜修剪草坪源 %d｜旧草层为空 %s｜独立光照材质 %s" % [
+		str(continuous_grass_ok),
 		trimmed_source,
-		str(world.ground.get_cell_source_id(trimmed_lawn) >= 0),
-		str(world.ground.material != null and world.ground_lawn.material != null
-			and world.ground.material != world.ground_lawn.material)])
+		str(world.ground.get_used_cells().is_empty()),
+		str(world.ground_lawn.material != null)])
+	var seasonal_ground_ok := true
+	for season_id in ["spring", "summer", "autumn", "winter"]:
+		world._apply_ground_season(season_id)
+		var lawn_atlas := world.ground.tile_set.get_source(
+			World.GROUND_LAWN_SOURCE_ID) as TileSetAtlasSource
+		var lawn_path := lawn_atlas.texture.resource_path
+		if not lawn_path.ends_with(
+					"grass_trimmed/color_%s.png" % season_id) \
+				or lawn_atlas.texture.get_size() != Vector2(32.0, 32.0):
+			seasonal_ground_ok = false
+			break
+	world._apply_ground_season(SeasonCalendar.current_season_id())
+	checks.append("修剪草坪四季贴图随日历切换：%s" % str(seasonal_ground_ok))
 	world.set_ground(trimmed_lawn, World.GROUND_WILD)
 	world.set_ground(dense_grass, World.GROUND_DENSE_GRASS)
 	world.set_ground(stone_tile, World.GROUND_STONE_TILE)

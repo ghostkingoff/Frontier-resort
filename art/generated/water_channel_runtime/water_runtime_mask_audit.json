@@ -1,0 +1,14 @@
+{
+	"dry_brown_pixels": 575,
+	"full_water_tiles": 9,
+	"line_outside_brown_pixels": 0,
+	"line_pixels": 117,
+	"mask_outside_alpha_pixels": 0,
+	"material_tiles": 15,
+	"opaque_pixels": 7831,
+	"source": "res://art/characters/ground/water_channel/river_bed_atlas.png",
+	"tile_size": 32,
+	"tiles_with_water_mask": 15,
+	"unmasked_bed_pixels": 0,
+	"water_masked_pixels": 7256
+}

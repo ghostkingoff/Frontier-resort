@@ -1,0 +1,13 @@
+{
+	"atlas_size": [
+		128,
+		128
+	],
+	"bed_tile_size": [
+		32,
+		32
+	],
+	"remaining_brown_pixels": 0,
+	"replaced_brown_pixels": 5007,
+	"source": "res://art/generated/water_tutorial/river_bed_atlas.png"
+}
