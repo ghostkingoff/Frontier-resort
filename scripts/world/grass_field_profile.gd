@@ -29,6 +29,21 @@ extends Resource
 @export_range(0.0, 1.0, 0.05) var offscreen_density_ratio := 0.5
 @export_range(0, 16, 1) var cull_release_margin_cells := 1
 
+@export_group("Seasonal Geometry")
+@export_range(0.1, 2.0, 0.01) var spring_density_multiplier := 1.0
+@export_range(0.1, 2.0, 0.01) var summer_density_multiplier := 1.08
+@export_range(0.1, 2.0, 0.01) var autumn_density_multiplier := 0.82
+@export_range(0.1, 2.0, 0.01) var winter_density_multiplier := 0.48
+@export_range(0.1, 2.0, 0.01) var spring_height_scale := 1.0
+@export_range(0.1, 2.0, 0.01) var summer_height_scale := 1.02
+@export_range(0.1, 2.0, 0.01) var autumn_height_scale := 0.92
+@export_range(0.0, 2.0, 0.01) var spring_wind_multiplier := 1.0
+@export_range(0.0, 2.0, 0.01) var summer_wind_multiplier := 1.05
+@export_range(0.0, 2.0, 0.01) var autumn_wind_multiplier := 1.12
+@export_range(0.0, 2.0, 0.01) var winter_wind_multiplier := 0.0
+@export_range(1.0, 32.0, 0.5) var winter_short_height_px := 6.0
+@export_range(1.0, 32.0, 0.5) var winter_tall_height_px := 11.0
+
 @export_group("Spring")
 @export var spring_ground_dark := Color("#286b31")
 @export var spring_ground_mid := Color("#3f8738")
@@ -37,11 +52,11 @@ extends Resource
 @export var spring_blade_light := Color("#7cbb54")
 
 @export_group("Summer")
-@export var summer_ground_dark := Color("#246a2c")
-@export var summer_ground_mid := Color("#387f32")
-@export var summer_ground_light := Color("#61a340")
-@export var summer_blade_dark := Color("#2c7530")
-@export var summer_blade_light := Color("#75b54a")
+@export var summer_ground_dark := Color("#2a7130")
+@export var summer_ground_mid := Color("#438c37")
+@export var summer_ground_light := Color("#69aa48")
+@export var summer_blade_dark := Color("#326f32")
+@export var summer_blade_light := Color("#75ad4b")
 
 @export_group("Autumn")
 @export var autumn_ground_dark := Color("#675621")
@@ -51,11 +66,45 @@ extends Resource
 @export var autumn_blade_light := Color("#b59a45")
 
 @export_group("Winter")
-@export var winter_ground_dark := Color("#555844")
-@export var winter_ground_mid := Color("#686a4e")
-@export var winter_ground_light := Color("#7d7e5c")
-@export var winter_blade_dark := Color("#5b5d45")
-@export var winter_blade_light := Color("#8b8b66")
+@export var winter_ground_dark := Color("#5e5843")
+@export var winter_ground_mid := Color("#777052")
+@export var winter_ground_light := Color("#938765")
+@export var winter_blade_dark := Color("#6b6044")
+@export var winter_blade_light := Color("#b09d6c")
+
+
+func density_multiplier_for_season(season_id: String) -> float:
+	match season_id:
+		"summer":
+			return summer_density_multiplier
+		"autumn":
+			return autumn_density_multiplier
+		"winter":
+			return winter_density_multiplier
+		_:
+			return spring_density_multiplier
+
+
+func height_scale_for_season(season_id: String) -> float:
+	match season_id:
+		"summer":
+			return summer_height_scale
+		"autumn":
+			return autumn_height_scale
+		_:
+			return spring_height_scale
+
+
+func wind_multiplier_for_season(season_id: String) -> float:
+	match season_id:
+		"summer":
+			return summer_wind_multiplier
+		"autumn":
+			return autumn_wind_multiplier
+		"winter":
+			return winter_wind_multiplier
+		_:
+			return spring_wind_multiplier
 
 
 func palette_for_season(season_id: String) -> Dictionary:

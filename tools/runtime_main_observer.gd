@@ -28,6 +28,7 @@ var hold_cloud := ""
 var hold_animate := false
 var hold_speed := GameClock.Speed.X1
 var hold_game_day := -1
+var hold_season := ""
 var focus_kind := ""
 var player_normal_mode := "normal"
 var lighting_debug_mode := -1
@@ -272,6 +273,16 @@ func _apply_schedule() -> void:
 	if hold_game_day > 0:
 		GameState.day = hold_game_day
 		GameState.day_changed.emit(GameState.day)
+	elif hold_season != "":
+		for index in range(SeasonCalendar.seasons.size()):
+			if str(SeasonCalendar.seasons[index].get("id", "")) != hold_season:
+				continue
+			GameState.day = (
+				index * SeasonCalendar.days_per_season
+				+ maxi(floori(
+					float(SeasonCalendar.days_per_season) * 0.5), 1))
+			GameState.day_changed.emit(GameState.day)
+			break
 	GameClock.tick.emit(GameClock.progress, GameClock.current_hour())
 	var player := world.get("player_avatar") as Node2D
 	if player != null:
@@ -388,6 +399,10 @@ func _parse_capture_args() -> void:
 			hold_game_day = maxi(
 				int(arg.trim_prefix("--game-day=")),
 				1)
+		elif arg.begins_with("--season="):
+			var season_id := arg.trim_prefix("--season=")
+			if season_id in ["spring", "summer", "autumn", "winter"]:
+				hold_season = season_id
 		elif arg.begins_with("--focus="):
 			focus_kind = arg.trim_prefix("--focus=")
 		elif arg.begins_with("--player-normal="):

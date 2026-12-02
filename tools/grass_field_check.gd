@@ -58,6 +58,38 @@ func _ready() -> void:
 			failed += 1
 		GameClock.speed = original_speed
 		GameClock.paused = original_paused
+		var original_season := SeasonCalendar.current_season_id()
+		var season_counts := {}
+		for season_id in ["spring", "summer", "autumn", "winter"]:
+			world._apply_ground_season(season_id)
+			season_counts[season_id] = field.debug_instance_count()
+		if int(season_counts["summer"]) <= int(season_counts["spring"]) \
+				or int(season_counts["autumn"]) \
+					>= int(season_counts["spring"]) \
+				or int(season_counts["winter"]) \
+					>= int(season_counts["autumn"]):
+			push_error("[grass-field-check] seasonal density ordering is wrong")
+			failed += 1
+		var spring_palette := field.profile.palette_for_season("spring")
+		var summer_palette := field.profile.palette_for_season("summer")
+		var spring_mid: Color = spring_palette["ground_mid"]
+		var summer_mid: Color = summer_palette["ground_mid"]
+		var palette_distance := Vector3(
+			spring_mid.r - summer_mid.r,
+			spring_mid.g - summer_mid.g,
+			spring_mid.b - summer_mid.b).length()
+		if palette_distance > 0.12:
+			push_error("[grass-field-check] summer palette differs too much")
+			failed += 1
+		if not is_zero_approx(float(field.blade_material.get_shader_parameter(
+				"wind_strength_px"))):
+			push_error("[grass-field-check] winter grass is not static")
+			failed += 1
+		if field.profile.winter_short_height_px \
+				>= field.profile.winter_tall_height_px:
+			push_error("[grass-field-check] winter short tiers are invalid")
+			failed += 1
+		world._apply_ground_season(original_season)
 		var test_cell := Vector2i(1, 1)
 		if not field.is_cell_eligible(test_cell) \
 				or not field.is_base_cell_eligible(test_cell):

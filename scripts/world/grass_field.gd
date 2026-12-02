@@ -42,6 +42,9 @@ var _chunk_size_px := 512
 var _lane_width_px := 128.0
 var _chunk_grid_size := Vector2i.ZERO
 var _season_id := "spring"
+var _season_density_multiplier := 1.0
+var _season_height_scale := 1.0
+var _season_wind_multiplier := 1.0
 var _quad_mesh: QuadMesh
 var _wind_time_seconds := 0.0
 var _active_lanes: Dictionary = {}
@@ -92,11 +95,18 @@ func attach_to_y_sort(parent: Node2D) -> void:
 
 
 func apply_season(season_id: String) -> void:
-	_season_id = season_id \
+	var next_season := season_id \
 		if season_id in ["spring", "summer", "autumn", "winter"] \
 		else "spring"
 	if profile == null:
 		return
+	var season_changed := next_season != _season_id
+	_season_id = next_season
+	_season_density_multiplier = profile.density_multiplier_for_season(
+		_season_id)
+	_season_height_scale = profile.height_scale_for_season(_season_id)
+	_season_wind_multiplier = profile.wind_multiplier_for_season(
+		_season_id)
 	var palette := profile.palette_for_season(_season_id)
 	if base_material != null:
 		base_material.set_shader_parameter(
@@ -110,11 +120,16 @@ func apply_season(season_id: String) -> void:
 			palette["ground_light"])
 	if blade_material != null:
 		blade_material.set_shader_parameter(
+			"wind_strength_px",
+			profile.wind_amplitude_px * _season_wind_multiplier)
+		blade_material.set_shader_parameter(
 			"grass_blade_dark",
 			palette["blade_dark"])
 		blade_material.set_shader_parameter(
 			"grass_blade_light",
 			palette["blade_light"])
+	if season_changed and not _chunks.is_empty():
+		_rebuild_all_chunks()
 
 
 func rebuild_from_world(world: Node) -> void:
@@ -552,7 +567,10 @@ func _build_chunk(cell_chunk_coord: Vector2i) -> void:
 			if rng.randf() > lerpf(0.58, 1.0, density_value):
 				slot_count -= 1
 			slot_count = maxi(
-				int(round(float(slot_count) * profile.density_scale)),
+				int(round(
+					float(slot_count)
+						* profile.density_scale
+						* _season_density_multiplier)),
 				0)
 			for slot in range(slot_count):
 				var local_position := Vector2(
@@ -576,16 +594,33 @@ func _build_chunk(cell_chunk_coord: Vector2i) -> void:
 					plateau + rng.randf_range(-0.055, 0.055),
 					0.0,
 					1.0)
-				var height_px := lerpf(
-					profile.blade_height_min_px,
-					profile.blade_height_max_px,
-					height_norm)
+				var height_px: float
+				if _season_id == "winter":
+					var winter_tier := smoothstep(
+						0.38,
+						0.68,
+						sample.a)
+					height_px = lerpf(
+						profile.winter_short_height_px,
+						profile.winter_tall_height_px,
+						winter_tier)
+					height_norm = clampf(
+						height_px
+							/ maxf(profile.blade_height_max_px, 1.0),
+						0.0,
+						1.0)
+				else:
+					height_px = lerpf(
+						profile.blade_height_min_px,
+						profile.blade_height_max_px,
+						height_norm) * _season_height_scale
 				var width_px := profile.blade_width_px \
 					* lerpf(0.64, 1.06, height_norm) \
 					* rng.randf_range(0.86, 1.12)
 				if near_water:
 					width_px *= 0.82
-				var wind_factor := lerpf(0.22, 1.0, plateau)
+				var wind_factor := lerpf(0.22, 1.0, plateau) \
+					* _season_wind_multiplier
 				var variant := posmod(
 					cell.x * 17 + cell.y * 29 + slot * 5 + rng.randi(),
 					ATLAS_FRAME_COUNT)
@@ -853,6 +888,8 @@ func _lane_world_rect(lane_key: Vector2i) -> Rect2:
 
 
 func _advance_wind_time(delta: float) -> void:
+	if _season_wind_multiplier <= 0.001:
+		return
 	if GameClock.paused or GameClock.phase == GameClock.Phase.SETTLEMENT:
 		return
 	var game_delta := maxf(delta, 0.0) * GameClock.time_scale()
