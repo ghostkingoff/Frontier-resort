@@ -6,6 +6,8 @@ extends CanvasLayer
 ## 退出后相机就停在当前位置（不回飞），面板本身保持打开。
 ## 名单每 0.4 秒刷新；对焦中的游客离开后自动取消对焦。
 
+signal panel_visibility_changed(is_visible: bool)
+
 const HIGHLIGHT_SCRIPT := preload("res://scripts/world/visitor_highlight.gd")
 
 const REFRESH_INTERVAL := 0.4     # 面板开着时的刷新间隔（秒）
@@ -53,6 +55,7 @@ func _ready() -> void:
 	panel.offset_bottom = -84
 	panel.add_theme_stylebox_override("panel", UIKit.panel_style())
 	panel.visible = false
+	panel.visibility_changed.connect(_emit_panel_visibility)
 	root.add_child(panel)
 
 	var box := VBoxContainer.new()
@@ -138,6 +141,10 @@ func close() -> void:
 
 func is_open() -> bool:
 	return panel != null and panel.visible
+
+
+func _emit_panel_visibility() -> void:
+	panel_visibility_changed.emit(panel != null and panel.visible)
 
 
 func is_focused() -> bool:

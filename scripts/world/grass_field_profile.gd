@@ -20,9 +20,10 @@ extends Resource
 @export_range(0.01, 8.0, 0.01) var wind_speed := 0.16
 @export_range(32.0, 4096.0, 8.0) var wind_wavelength_px := 460.0
 @export var wind_direction := Vector2(0.94, 0.34).normalized()
-@export_range(1.0, 4.0, 0.05) var lod_near_zoom := 1.45
-@export_range(1.0, 4.0, 0.05) var lod_far_zoom := 0.80
-@export_range(0.1, 1.0, 0.01) var lod_far_instance_ratio := 0.58
+@export_range(0.25, 4.0, 0.05) var lod_full_zoom := 1.45
+@export_range(0.25, 4.0, 0.05) var lod_three_quarter_zoom := 1.15
+@export_range(0.25, 4.0, 0.05) var lod_half_zoom := 0.85
+@export_range(0.25, 4.0, 0.05) var lod_quarter_zoom := 0.70
 @export_range(1, 16, 1) var render_column_cells := 8
 @export_range(0, 8, 1) var full_density_margin_cells := 1
 @export_range(0, 16, 1) var offscreen_margin_cells := 4
@@ -52,11 +53,11 @@ extends Resource
 @export var spring_blade_light := Color("#7cbb54")
 
 @export_group("Summer")
-@export var summer_ground_dark := Color("#2a7130")
-@export var summer_ground_mid := Color("#438c37")
-@export var summer_ground_light := Color("#69aa48")
-@export var summer_blade_dark := Color("#326f32")
-@export var summer_blade_light := Color("#75ad4b")
+@export var summer_ground_dark := Color("#27682c")
+@export var summer_ground_mid := Color("#3b7f34")
+@export var summer_ground_light := Color("#60a043")
+@export var summer_blade_dark := Color("#265d2b")
+@export var summer_blade_light := Color("#659844")
 
 @export_group("Autumn")
 @export var autumn_ground_dark := Color("#675621")

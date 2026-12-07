@@ -23,6 +23,7 @@ var player_contact_proxy: MeshInstance3D
 var actor_proxies: Dictionary = {}
 var owner_proxies: Dictionary = {}
 var pine_shadow_mesh: QuadMesh
+var lamp_bake_pass: Dictionary = {}
 
 
 func setup(
@@ -61,6 +62,7 @@ func setup(
 			false,
 			true))
 	lamp_pass = lamp_passes[0]
+	_create_lamp_bake_pass()
 
 
 func _create_pass(
@@ -294,7 +296,6 @@ func add_capsule_proxy(foot_position: Vector2, radius: float, height: float) -> 
 	player_proxy_resource_path = ""
 	player_proxy_y_offset = height * 0.5
 	var passes: Array = [player_sun_pass]
-	passes.append_array(lamp_passes)
 	for pass_data in passes:
 		var proxy := MeshInstance3D.new()
 		var capsule := CapsuleMesh.new()
@@ -335,7 +336,6 @@ func add_player_proxy(
 	template.free()
 	_remove_player_contact_proxy()
 	var passes: Array = [player_sun_pass]
-	passes.append_array(lamp_passes)
 	for pass_data in passes:
 		var proxy := packed.instantiate() as Node3D
 		if proxy == null:
@@ -469,7 +469,8 @@ func add_actor_proxy(
 	if actor_proxies.has(actor_id):
 		return
 	var nodes: Array[MeshInstance3D] = []
-	for pass_data in _all_passes():
+	var passes: Array = [sun_pass]
+	for pass_data in passes:
 		var proxy := MeshInstance3D.new()
 		proxy.name = "ActorShadow_%s" % str(actor_id)
 		var capsule := CapsuleMesh.new()
@@ -544,6 +545,7 @@ func clear_proxies() -> void:
 func set_camera(camera_2d: Camera2D) -> void:
 	if camera_2d == null:
 		return
+	var camera_center := camera_2d.get_screen_center_position()
 	var passes: Array = [
 		sun_pass,
 		detail_sun_pass,
@@ -554,14 +556,14 @@ func set_camera(camera_2d: Camera2D) -> void:
 	for pass_data in passes:
 		var camera := pass_data["camera"] as Camera3D
 		camera.position = Vector3(
-			camera_2d.global_position.x,
+			camera_center.x,
 			1000.0,
-			camera_2d.global_position.y)
+			camera_center.y)
 		camera.look_at(
 			Vector3(
-				camera_2d.global_position.x,
+				camera_center.x,
 				0.0,
-				camera_2d.global_position.y),
+				camera_center.y),
 			Vector3(0.0, 0.0, -1.0))
 		camera.size = float(viewport_size.y) / maxf(camera_2d.zoom.y, 0.001)
 
@@ -698,6 +700,167 @@ func get_lamp_texture(page_index: int = 0) -> Texture2D:
 	return viewport.get_texture() if viewport != null else null
 
 
+func bake_static_lamp_mask(
+		center: Vector2,
+		height_px: float,
+		range_px: float,
+		texture_size: int = 256,
+		exclude_owner: Variant = null) -> ImageTexture:
+	if lamp_bake_pass.is_empty():
+		return null
+	var viewport := lamp_bake_pass["viewport"] as SubViewport
+	var camera := lamp_bake_pass["camera"] as Camera3D
+	var receiver := lamp_bake_pass["receiver"] as MeshInstance3D
+	var light := lamp_bake_pass["lamp"] as SpotLight3D
+	var proxy_root := lamp_bake_pass["proxy_root"] as Node3D
+	if viewport == null or camera == null or receiver == null \
+			or light == null or proxy_root == null:
+		return null
+	var size := clampi(texture_size, 64, 512)
+	viewport.size = Vector2i(size, size)
+	viewport.msaa_3d = Viewport.MSAA_DISABLED
+	viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	var extent := maxf(range_px * 2.0, 128.0)
+	camera.position = Vector3(center.x, 1000.0, center.y)
+	camera.look_at(
+		Vector3(center.x, 0.0, center.y),
+		Vector3(0.0, 0.0, -1.0))
+	camera.size = extent
+	var receiver_mesh := PlaneMesh.new()
+	receiver_mesh.size = Vector2(extent, extent)
+	receiver.mesh = receiver_mesh
+	receiver.position = Vector3(center.x, -1.0, center.y)
+	light.position = Vector3(center.x, height_px, center.y)
+	light.look_at(
+		Vector3(center.x, 0.0, center.y),
+		Vector3(0.0, 0.0, -1.0))
+	light.spot_range = extent
+	light.spot_angle = 170.0
+	light.light_energy = 1.0
+	light.visible = true
+	light.shadow_enabled = true
+	light.light_cull_mask = 0xFFFFFFFF
+	light.shadow_caster_mask = 0xFFFFFFFF
+	for child in proxy_root.get_children():
+		proxy_root.remove_child(child)
+		child.queue_free()
+	# The sun pass contains every static building, landscape and lamp-pole
+	# proxy exactly once. Reuse those proxies for the local bake, but omit the
+	# light owner itself so its pole does not punch a hole in its own pool.
+	var source_root := sun_pass.get("proxy_root") as Node3D
+	if source_root != null:
+		var dynamic_ids: Dictionary = {}
+		var excluded_owner_id := 0
+		if exclude_owner is Object:
+			excluded_owner_id = (exclude_owner as Object).get_instance_id()
+		for actor_entry in actor_proxies.values():
+			for proxy in actor_entry.get("nodes", []):
+				if proxy != null and is_instance_valid(proxy):
+					dynamic_ids[(proxy as Node).get_instance_id()] = true
+		for proxy in player_proxies:
+			if proxy != null and is_instance_valid(proxy):
+				dynamic_ids[(proxy as Node).get_instance_id()] = true
+		var max_source_distance := extent * 0.5 + 320.0
+		for source_value in source_root.get_children():
+			var source := source_value as Node3D
+			if source == null or dynamic_ids.has(source.get_instance_id()):
+				continue
+			if excluded_owner_id != 0 \
+					and int(source.get_meta(
+						"lighting_owner_instance_id",
+						0)) == excluded_owner_id:
+				continue
+			var source_position := Vector2(source.position.x, source.position.z)
+			if source_position.distance_to(center) > max_source_distance:
+				continue
+			var clone := source.duplicate() as Node3D
+			if clone == null:
+				continue
+			proxy_root.add_child(clone)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var image := viewport.get_texture().get_image()
+	if image == null or image.is_empty():
+		return null
+	return ImageTexture.create_from_image(image)
+
+
+func _create_lamp_bake_pass() -> void:
+	var viewport := SubViewport.new()
+	viewport.name = "StaticLampShadowBakeViewport"
+	viewport.size = Vector2i(256, 256)
+	viewport.own_world_3d = true
+	viewport.transparent_bg = false
+	viewport.disable_3d = false
+	viewport.gui_disable_input = true
+	viewport.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	viewport.msaa_3d = Viewport.MSAA_DISABLED
+	viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	add_child(viewport)
+
+	var bake_world := Node3D.new()
+	bake_world.name = "StaticLampShadowWorld"
+	viewport.add_child(bake_world)
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color.BLACK
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var world_environment := WorldEnvironment.new()
+	world_environment.environment = environment
+	bake_world.add_child(world_environment)
+
+	var camera := Camera3D.new()
+	camera.name = "BakeCamera"
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	camera.near = 1.0
+	camera.far = 12000.0
+	camera.current = true
+	bake_world.add_child(camera)
+
+	var receiver := MeshInstance3D.new()
+	receiver.name = "BakeReceiver"
+	receiver.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var receiver_material := StandardMaterial3D.new()
+	receiver_material.albedo_color = Color.WHITE
+	receiver_material.metallic = 0.0
+	receiver_material.roughness = 1.0
+	receiver_material.shading_mode = \
+		BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	receiver.material_override = receiver_material
+	bake_world.add_child(receiver)
+
+	var proxy_root := Node3D.new()
+	proxy_root.name = "StaticBakeProxies"
+	bake_world.add_child(proxy_root)
+
+	var light := SpotLight3D.new()
+	light.name = "BakeLamp"
+	light.light_color = Color.WHITE
+	light.light_energy = 1.0
+	light.spot_angle = 170.0
+	light.spot_angle_attenuation = 1.0
+	light.spot_attenuation = 0.0
+	light.shadow_enabled = true
+	light.shadow_bias = 0.02
+	light.shadow_normal_bias = 0.7
+	light.shadow_blur = 1.5
+	light.visible = false
+	bake_world.add_child(light)
+
+	lamp_bake_pass = {
+		"viewport": viewport,
+		"world": bake_world,
+		"camera": camera,
+		"receiver": receiver,
+		"proxy_root": proxy_root,
+		"lamp": light,
+	}
+
+
 func _all_passes() -> Array:
 	var passes: Array = [sun_pass]
 	passes.append_array(lamp_passes)
@@ -724,6 +887,10 @@ func _set_instance_layers(node: Node, layers: int) -> void:
 func _register_owner_proxy(owner_key: Variant, proxy: Node3D) -> void:
 	if owner_key == null:
 		return
+	if owner_key is Object:
+		proxy.set_meta(
+			"lighting_owner_instance_id",
+			(owner_key as Object).get_instance_id())
 	var proxies: Array = owner_proxies.get(owner_key, [])
 	proxies.append(proxy)
 	owner_proxies[owner_key] = proxies

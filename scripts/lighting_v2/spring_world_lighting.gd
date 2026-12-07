@@ -20,6 +20,8 @@ const SEASON_LIGHT_PROFILE_SCRIPT := preload(
 	"res://scripts/lighting_v2/season_light_profile.gd")
 const LAMP_HEAD_GLOW_SHADER := preload(
 	"res://shaders/lighting_v2/lamp_head_glow.gdshader")
+const LAMP_GROUND_OVERLAY_SHADER := preload(
+	"res://shaders/lighting_v2/lamp_ground_overlay.gdshader")
 const WINDOW_EMISSION_SHADER := preload(
 	"res://shaders/lighting_v2/spring_window_emission.gdshader")
 const CONFIG_PATH := "res://data/lighting_v2/spring_clear.json"
@@ -52,6 +54,38 @@ const SHADOW_REGION_CELLS := 20
 const SHADOW_LIGHTS_PER_REGION := 3
 const MAX_SHADOW_LIGHTS := 12
 const MAX_LOCAL_LIGHTS := 32
+const LAMP_VIEWPORT_CULL_MARGIN_CELLS := 4
+const LAMP_CACHE_INVALIDATE_RADIUS_CELLS := 4
+const LAMP_REALTIME_SHADOW_MIN := 3
+const LAMP_REALTIME_SHADOW_MAX := 10
+const LAMP_REALTIME_FADE_SECONDS := 0.28
+const LAMP_SHADOW_CACHE_TEXTURE_SIZE := 256
+const WORLD_LAMP_LIGHTMAP_STRENGTH := 0.50
+const LAMP_CACHED_GROUND_ENERGY_SCALE := 1.0
+const LAMP_CACHED_GREEN_MIX := 0.70
+const WORLD_LAMP_LIGHTMAP_SCALE := 0.5
+const ACTOR_LIGHT_SHADER := preload(
+	"res://shaders/lighting_v2/actor_world_light.gdshader")
+const LAMP_SPATIAL_CELL_PX := 256.0
+const LAMP_SPATIAL_QUERY_RADIUS_PX := 180.0
+const ACTOR_SUN_PROXY_MIN_BUDGET := 24
+const ACTOR_SUN_PROXY_MAX_BUDGET := 160
+const ACTOR_SUN_PROXY_NOMINAL_BUDGET := 80
+const ACTOR_LAMP_SHADOW_MAX_LIGHTS := 4
+const ACTOR_SHADOW_SLOT_CAPACITY := ACTOR_LAMP_SHADOW_MAX_LIGHTS * 2
+const ACTOR_SHADOW_TEXTURE_SIZE := 64
+const ACTOR_SHADOW_FADE_OUT_SECONDS := 0.5
+const ACTOR_SHADOW_FADE_IN_SECONDS := 0.5
+const ACTOR_SHADOW_ALPHA_EPSILON := 0.002
+const ACTOR_SHADOW_DAY_DEPTH_SCALE := 0.50
+const ACTOR_SHADOW_NIGHT_DEPTH_SCALE := 1.45
+const ACTOR_SHADOW_DAY_ALPHA_CAP := 0.30
+const ACTOR_SHADOW_NIGHT_ALPHA_CAP := 1.0
+const ACTOR_SHADOW_AMBIENT_NIGHT_THRESHOLD := 0.02
+const ACTOR_SHADOW_AMBIENT_DAY_THRESHOLD := 0.34
+const ACTOR_SHADOW_BOUNCE_AMBIENT_WEIGHT := 0.15
+const SURFACE_PARAMETER_UPDATE_HZ := 30.0
+const SURFACE_MATERIAL_UPDATE_BUDGET := 160
 const PLAYER_SHADOW_PROXY_PATH := \
 	"res://art/characters/player/star2a/shadow_proxy.glb"
 const PLAYER_SHADOW_HEIGHT_PX := 44.0
@@ -76,6 +110,24 @@ var building_materials: Dictionary = {}
 var interior_materials: Dictionary = {}
 var portal_entries: Dictionary = {}
 var lamp_glows: Dictionary = {}
+var lamp_ground_overlays: Dictionary = {}
+var lamp_shadow_cache: Dictionary = {}
+var _lamp_overlay_root: Node2D
+var world_lamp_lightmap_viewport: SubViewport
+var world_lamp_lightmap_root: Node2D
+var world_lamp_lightmap_sprites: Dictionary = {}
+var _world_lamp_lightmap_dirty := true
+var _world_lamp_lightmap_color := Color("#8dbb4d")
+var _world_lamp_lightmap_energy := 0.0
+var _lamp_spatial_candidates: Dictionary = {}
+var actor_world_light_material: ShaderMaterial
+var _lamp_cache_queue: Array[Building] = []
+var _lamp_cache_baking := false
+var _lamp_realtime_alpha: Dictionary = {}
+var _lamp_selected_realtime: Dictionary = {}
+var _lamp_selection_cooldown := 0.0
+var _actor_shadow_depth_scale := 1.0
+var _actor_shadow_alpha_cap := ACTOR_SHADOW_NIGHT_ALPHA_CAP
 var post_material: ShaderMaterial
 var god_ray_layer: CanvasLayer
 var god_ray_rect: ColorRect
@@ -92,6 +144,7 @@ var rain_reflection_sky_rect: ColorRect
 var rain_reflection_sky_material: ShaderMaterial
 var rain_reflection_proxy_root: Node2D
 var rain_reflection_entries: Dictionary = {}
+var rain_reflection_owner_proxies: Dictionary = {}
 var _rain_reflection_refresh_elapsed := 0.0
 var rain_ripple_viewport: SubViewport
 var rain_ripple_particles: CPUParticles2D
@@ -119,6 +172,8 @@ var neutral_occlusion: ImageTexture
 var flat_black: ImageTexture
 var radial_texture: ImageTexture
 var window_texture: ImageTexture
+var actor_shadow_texture: ImageTexture
+var analytic_actor_lamp_shadows: Dictionary = {}
 var season_light_profile
 var lighting_tuning: Dictionary = {}
 var last_shadow_key := ""
@@ -127,6 +182,7 @@ var debug_mode := 0
 var zone_shadow_history: Dictionary = {}
 var global_shadow_history: Array[Building] = []
 var street_lamp_occlusion_layers: Dictionary = {}
+var _street_lamps: Array[Building] = []
 var building_batch_active := false
 var _fog_time := 0.0
 var _rain_time := 0.0
@@ -171,11 +227,25 @@ var _grass_noise_shadow_offset := Vector2.ZERO
 var _grass_noise_shadow_rotation := 0.0
 var _grass_noise_shadow_scale_px := 1800.0
 var _grass_noise_shadow_drift := Vector2(1.2, 0.4)
+var _profile_lighting := false
+var _lighting_profile_frames := 0
+var _lighting_profile_totals: Dictionary = {}
+var _shader_parameter_cache: Dictionary = {}
+var _local_light_array_cache: Dictionary = {}
+var _surface_parameter_elapsed := 999.0
+var _force_surface_material_update := false
+var _profile_ground_material_updates := 0
+var _profile_surface_material_updates := 0
+var _profile_ground_material_total := 0
+var _profile_surface_material_total := 0
+var _surface_material_update_cursor := 0
 
 
 func _ready() -> void:
 	name = "SpringWorldLighting"
 	process_priority = 50
+	_profile_lighting = OS.get_cmdline_user_args().has(
+		"--profile-lighting")
 	get_viewport().use_hdr_2d = true
 	world = get_tree().get_first_node_in_group("world")
 	if world == null:
@@ -186,6 +256,8 @@ func _ready() -> void:
 	_reset_lighting_tuning()
 	_reset_cloud_shadow_tuning()
 	_make_neutral_textures()
+	_create_world_lamp_lightmap()
+	_create_actor_world_light_material()
 	camera = get_viewport().get_camera_2d()
 	if camera == null:
 		camera = get_parent().get_node_or_null("Camera") as Camera2D
@@ -196,6 +268,7 @@ func _ready() -> void:
 	_create_snow_layer()
 	_create_atmosphere()
 	_create_god_ray_layer()
+	_create_lamp_overlay_root()
 	_create_region_debug_grid()
 	_setup_pines()
 	_setup_player_material()
@@ -204,8 +277,12 @@ func _ready() -> void:
 	_configure_rain_reflection_layers()
 	world.building_placed.connect(_on_building_placed)
 	world.building_removed.connect(_on_building_removed)
+	if world.has_signal("building_proxy_geometry_changed"):
+		world.building_proxy_geometry_changed.connect(
+			_on_building_proxy_geometry_changed)
 	world.buildings_batch_started.connect(_on_buildings_batch_started)
 	world.buildings_batch_finished.connect(_on_buildings_batch_finished)
+	_refresh_street_lamps()
 	_rebuild_proxies()
 	set_process(true)
 
@@ -213,10 +290,24 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if world == null or rig == null:
 		return
+	var profile_timings: Dictionary = {}
+	var profile_mark := _profile_now()
 	var hour := GameClock.hour_of_day()
 	_update_rain_visual_strength(delta)
+	profile_mark = _profile_record(
+		profile_timings,
+		"rain_strength",
+		profile_mark)
 	_refresh_rain_puddle_layout()
+	profile_mark = _profile_record(
+		profile_timings,
+		"puddle_layout",
+		profile_mark)
 	_refresh_grass_noise_shadow_seed()
+	profile_mark = _profile_record(
+		profile_timings,
+		"grass_shadow_seed",
+		profile_mark)
 	var state := _snow_adjusted_light_state(
 		_rain_adjusted_light_state(_sample_light_state(hour)))
 	var sun_screen := _sun_to_screen_direction(hour)
@@ -225,13 +316,33 @@ func _process(delta: float) -> void:
 		sun_screen.z,
 		sun_screen.y).normalized()
 	_update_cloud_shadow(delta)
+	profile_mark = _profile_record(
+		profile_timings,
+		"cloud_shadow",
+		profile_mark)
 	rig.set_sun_shadow_softness(lerpf(
 		float(state.get("shadow_softness", 0.5)),
 		1.0,
 		_rain_visual_strength * 0.35))
 	var lamp_state := _update_lamp_state(
 		hour,
-		float(state["sun_energy"]))
+		float(state["sun_energy"]),
+		delta,
+		state)
+	profile_mark = _profile_record(
+		profile_timings,
+		"lamp_state",
+		profile_mark)
+	_process_lamp_shadow_cache_queue()
+	profile_mark = _profile_record(
+		profile_timings,
+		"lamp_cache_queue",
+		profile_mark)
+	_update_world_lamp_lightmap()
+	profile_mark = _profile_record(
+		profile_timings,
+		"world_lightmap",
+		profile_mark)
 	var player_foot := _player_foot_position()
 	var player_shadow_foot := Vector2(
 		roundf(player_foot.x),
@@ -254,7 +365,16 @@ func _process(delta: float) -> void:
 				LIGHT_LAYER_ALL_MASK)),
 		})
 	rig.set_lamps(shadow_lights)
+	profile_mark = _profile_record(
+		profile_timings,
+		"rig_uniforms",
+		profile_mark)
 	var actor_signature := _sync_actor_proxies()
+	_sync_actor_2d_lamp_shadows(delta)
+	profile_mark = _profile_record(
+		profile_timings,
+		"actor_shadows",
+		profile_mark)
 	if player_shadow_foot != last_player_foot:
 		rig.set_player_foot(player_shadow_foot)
 		last_player_foot = player_shadow_foot
@@ -274,14 +394,112 @@ func _process(delta: float) -> void:
 	if shadow_key != last_shadow_key:
 		rig.refresh_shadow_maps()
 		last_shadow_key = shadow_key
+	profile_mark = _profile_record(
+		profile_timings,
+		"refresh_shadows",
+		profile_mark)
 
 	_sync_player_surface()
+	profile_mark = _profile_record(
+		profile_timings,
+		"player_surface_sync",
+		profile_mark)
 	_update_surface_parameters(state, sun_screen, lamp_state, delta, hour)
+	profile_mark = _profile_record(
+		profile_timings,
+		"surface_parameters",
+		profile_mark)
 	_update_window_effects(state, sun_screen, hour)
+	profile_mark = _profile_record(
+		profile_timings,
+		"window_effects",
+		profile_mark)
 	_update_fog(hour, delta, state, sun_screen)
+	profile_mark = _profile_record(
+		profile_timings,
+		"fog",
+		profile_mark)
 	_update_rain(hour, delta, state, sun_screen, lamp_state)
+	profile_mark = _profile_record(
+		profile_timings,
+		"rain",
+		profile_mark)
 	_update_snow(state, delta)
+	profile_mark = _profile_record(
+		profile_timings,
+		"snow",
+		profile_mark)
 	_update_god_rays(state, sun_screen, delta)
+	profile_mark = _profile_record(
+		profile_timings,
+		"god_rays",
+		profile_mark)
+	_flush_lighting_profile(profile_timings)
+
+
+func _profile_now() -> int:
+	return Time.get_ticks_usec() if _profile_lighting else 0
+
+
+func _profile_record(
+		timings: Dictionary,
+		label: String,
+		start_usec: int) -> int:
+	if not _profile_lighting or start_usec <= 0:
+		return 0
+	timings[label] = float(timings.get(label, 0.0)) \
+		+ float(Time.get_ticks_usec() - start_usec)
+	return Time.get_ticks_usec()
+
+
+func _flush_lighting_profile(timings: Dictionary) -> void:
+	if not _profile_lighting:
+		return
+	_lighting_profile_frames += 1
+	for key in timings.keys():
+		_lighting_profile_totals[key] = float(
+			_lighting_profile_totals.get(key, 0.0)) \
+			+ float(timings[key])
+	if _lighting_profile_frames < 120:
+		return
+	var parts: Array[String] = []
+	for key in _lighting_profile_totals.keys():
+		parts.append("%s=%.2fms" % [
+			key,
+			float(_lighting_profile_totals[key])
+				/ float(_lighting_profile_frames) / 1000.0,
+		])
+	parts.append("materials=ground:%d/%d,surface:%d/%d" % [
+		_profile_ground_material_updates,
+		_profile_ground_material_total,
+		_profile_surface_material_updates,
+		_profile_surface_material_total,
+	])
+	print("[lighting-profile] %s" % ", ".join(parts))
+	_lighting_profile_frames = 0
+	_lighting_profile_totals.clear()
+	_profile_ground_material_updates = 0
+	_profile_surface_material_updates = 0
+	_profile_ground_material_total = 0
+	_profile_surface_material_total = 0
+
+
+func _set_cached_shader_parameter(
+		material: ShaderMaterial,
+		parameter: String,
+		value: Variant) -> void:
+	if material == null:
+		return
+	var cache: Dictionary = _shader_parameter_cache.get(material, {})
+	if cache.has(parameter) and cache[parameter] == value:
+		return
+	material.set_shader_parameter(parameter, value)
+	cache[parameter] = value
+	_shader_parameter_cache[material] = cache
+
+
+func _clear_shader_parameter_cache(material: ShaderMaterial) -> void:
+	_shader_parameter_cache.erase(material)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -361,6 +579,8 @@ func _create_shadow_rig() -> void:
 
 func _setup_ground_materials() -> void:
 	var grass_field := world.get("grass_field") as GrassField
+	var lawn_field = world.get("lawn_field")
+	var wasteland_field = world.get("wasteland_field")
 	var grass_trimmed := _make_tile_material(
 		"res://art/characters/ground/grass_trimmed/normal.png",
 		"res://art/characters/ground/grass_trimmed/specular.png",
@@ -422,12 +642,76 @@ func _setup_ground_materials() -> void:
 	world.ground_misc.material = fallback
 	world.water_overlay.material = water_bed
 	world.water_surface_overlay.material = water_surface
-	if grass_field != null:
-		for material in grass_field.get_surface_materials():
-			if material == null:
-				continue
-			surface_materials.append(material)
-			surface_meta[material] = {"snow_layer_kind": "ground"}
+	_register_grass_field_materials(grass_field)
+	if lawn_field != null:
+		var lawn_material: ShaderMaterial = lawn_field.get_field_material()
+		if lawn_material != null:
+			lawn_material.set_shader_parameter(
+				"sun_shadow_texture",
+				rig.get_sun_texture())
+			lawn_material.set_shader_parameter(
+				"detail_sun_shadow_texture",
+				rig.get_detail_sun_texture())
+			lawn_material.set_shader_parameter(
+				"player_sun_shadow_texture",
+				rig.get_player_sun_texture())
+			lawn_material.set_shader_parameter(
+				"grass_noise_shadow_strength",
+				grass_shadow_strength)
+			surface_meta[lawn_material] = {
+				"snow_layer_kind": "ground"}
+			ground_materials.append(lawn_material)
+	if wasteland_field != null:
+		var wasteland_material: ShaderMaterial = \
+			wasteland_field.get_field_material()
+		if wasteland_material != null:
+			wasteland_material.set_shader_parameter(
+				"sun_shadow_texture",
+				rig.get_sun_texture())
+			wasteland_material.set_shader_parameter(
+				"detail_sun_shadow_texture",
+				rig.get_detail_sun_texture())
+			wasteland_material.set_shader_parameter(
+				"player_sun_shadow_texture",
+				rig.get_player_sun_texture())
+			surface_meta[wasteland_material] = {
+				"snow_layer_kind": "ground"}
+			ground_materials.append(wasteland_material)
+
+
+func register_dynamic_grass_materials() -> void:
+	if world == null:
+		return
+	_register_grass_field_materials(
+		world.get("grass_field") as GrassField)
+
+
+func _register_grass_field_materials(
+		grass_field: GrassField) -> void:
+	if grass_field == null:
+		return
+	var grass_base := grass_field.get_base_material()
+	var grass_blades := grass_field.get_blade_material()
+	for material in [grass_base, grass_blades]:
+		if material == null:
+			continue
+		material.set_shader_parameter(
+			"sun_shadow_texture",
+			rig.get_sun_texture())
+		material.set_shader_parameter(
+			"detail_sun_shadow_texture",
+			rig.get_detail_sun_texture())
+		material.set_shader_parameter(
+			"player_sun_shadow_texture",
+			rig.get_player_sun_texture())
+		surface_meta[material] = {
+			"snow_layer_kind": "ground",
+			"use_world_lamp_lightmap": true,
+		}
+	if grass_base != null and not ground_materials.has(grass_base):
+		ground_materials.append(grass_base)
+	if grass_blades != null and not surface_materials.has(grass_blades):
+		surface_materials.append(grass_blades)
 
 
 func _make_tile_material(
@@ -514,6 +798,156 @@ func _create_god_ray_layer() -> void:
 		WEATHER_NOISE_TEXTURE)
 	god_ray_rect.material = god_ray_material
 	god_ray_layer.add_child(god_ray_rect)
+
+
+func _create_lamp_overlay_root() -> void:
+	var parent: Node = world
+	_lamp_overlay_root = Node2D.new()
+	_lamp_overlay_root.name = "LampGroundOverlays"
+	if parent != null:
+		parent.add_child(_lamp_overlay_root)
+	_lamp_overlay_root.z_index = 20
+
+
+func _create_world_lamp_lightmap() -> void:
+	if world == null:
+		return
+	var map_size := Vector2i(
+		maxi(roundi(world.world_size().x * WORLD_LAMP_LIGHTMAP_SCALE), 1),
+		maxi(roundi(world.world_size().y * WORLD_LAMP_LIGHTMAP_SCALE), 1))
+	world_lamp_lightmap_viewport = SubViewport.new()
+	world_lamp_lightmap_viewport.name = "WorldLampLightmap"
+	world_lamp_lightmap_viewport.size = map_size
+	world_lamp_lightmap_viewport.disable_3d = true
+	world_lamp_lightmap_viewport.transparent_bg = true
+	world_lamp_lightmap_viewport.gui_disable_input = true
+	world_lamp_lightmap_viewport.render_target_clear_mode = \
+		SubViewport.CLEAR_MODE_ALWAYS
+	world_lamp_lightmap_viewport.render_target_update_mode = \
+		SubViewport.UPDATE_DISABLED
+	add_child(world_lamp_lightmap_viewport)
+	world_lamp_lightmap_viewport.use_hdr_2d = true
+
+	world_lamp_lightmap_root = Node2D.new()
+	world_lamp_lightmap_root.name = "LampLightmapRoot"
+	world_lamp_lightmap_root.scale = Vector2.ONE * WORLD_LAMP_LIGHTMAP_SCALE
+	world_lamp_lightmap_viewport.add_child(world_lamp_lightmap_root)
+
+
+func _create_actor_world_light_material() -> void:
+	actor_world_light_material = ShaderMaterial.new()
+	actor_world_light_material.shader = ACTOR_LIGHT_SHADER
+	_apply_world_lamp_lightmap_parameters(actor_world_light_material)
+
+
+func _apply_world_lamp_lightmap_parameters(
+		material: ShaderMaterial) -> void:
+	if material == null:
+		return
+	var lightmap_texture: Texture2D = null
+	if world_lamp_lightmap_viewport != null:
+		lightmap_texture = world_lamp_lightmap_viewport.get_texture()
+	var target_lightmap: Texture2D = \
+		lightmap_texture if lightmap_texture != null else flat_black
+	if material.get_shader_parameter("world_lamp_lightmap") != target_lightmap:
+		material.set_shader_parameter(
+			"world_lamp_lightmap",
+			target_lightmap)
+	var world_size: Vector2 = world.world_size() \
+		if world != null else Vector2.ONE
+	if material.get_shader_parameter("world_lamp_world_size_px") != world_size:
+		material.set_shader_parameter(
+			"world_lamp_world_size_px",
+			world_size)
+	_set_cached_shader_parameter(
+		material,
+		"world_lamp_color",
+		_world_lamp_lightmap_color)
+	_set_cached_shader_parameter(
+		material,
+		"world_lamp_energy",
+		_world_lamp_lightmap_energy)
+	_set_cached_shader_parameter(
+		material,
+		"world_lamp_strength",
+		WORLD_LAMP_LIGHTMAP_STRENGTH)
+
+
+func _schedule_world_lamp_lightmap_rebuild() -> void:
+	_world_lamp_lightmap_dirty = true
+
+
+func _update_world_lamp_lightmap() -> void:
+	if not _world_lamp_lightmap_dirty or _lamp_cache_baking \
+			or not _lamp_cache_queue.is_empty():
+		return
+	_rebuild_world_lamp_lightmap()
+
+
+func _rebuild_world_lamp_lightmap() -> void:
+	if world_lamp_lightmap_root == null or world == null:
+		return
+	for child in world_lamp_lightmap_root.get_children():
+		world_lamp_lightmap_root.remove_child(child)
+		child.queue_free()
+	world_lamp_lightmap_sprites.clear()
+	var falloff_power := float(lighting_tuning.get(
+		"lamp_ground_falloff_power", 4.0))
+	var ellipse_ratio := clampf(
+		float(lighting_tuning.get(
+			"lamp_ground_ellipse_height_ratio",
+			1.0 / sqrt(2.0))),
+		0.05,
+		1.0)
+	for building in _street_lamps:
+		if building == null or not is_instance_valid(building):
+			continue
+		var lamp_config: Dictionary = building.data.get(
+			"street_lamp_lighting", {})
+		var lamp_range := maxf(float(lighting_tuning.get(
+			"lamp_ground_range_px",
+			lamp_config.get("range_px", 64.0))), 1.0)
+		var extent := maxf(
+			lamp_range
+				* float(lighting_tuning.get(
+					"lamp_ground_attenuation_multiplier", 2.0))
+				* 2.0,
+			64.0)
+		var center: Vector2 = building.global_position + Vector2(
+			building.footprint.x * 32.0 * 0.5,
+			building.footprint.y * 32.0 * 0.5)
+		var entry: Dictionary = lamp_shadow_cache.get(building, {})
+		var shadow_texture := entry.get("texture") as Texture2D
+		var sprite := Sprite2D.new()
+		sprite.name = "LampLight_%s" % str(building.get_instance_id())
+		sprite.texture = radial_texture
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		sprite.position = center
+		sprite.scale = Vector2(
+			extent / 128.0,
+			extent * ellipse_ratio / 128.0)
+		var material := ShaderMaterial.new()
+		material.shader = LAMP_GROUND_OVERLAY_SHADER
+		material.set_shader_parameter(
+			"static_shadow_mask",
+			shadow_texture if shadow_texture != null else neutral_occlusion)
+		material.set_shader_parameter(
+			"use_static_shadow",
+			shadow_texture != null)
+		material.set_shader_parameter("lamp_color", Color.WHITE)
+		material.set_shader_parameter("ambient_tint", Color.WHITE)
+		material.set_shader_parameter("light_energy", 2.6)
+		material.set_shader_parameter("realtime_fade", 0.0)
+		material.set_shader_parameter("falloff_power", falloff_power)
+		material.set_shader_parameter("overlay_strength", 1.0)
+		material.set_shader_parameter("shadow_strength", 0.9)
+		material.set_shader_parameter("ground_energy_scale", 1.0)
+		sprite.material = material
+		world_lamp_lightmap_root.add_child(sprite)
+		world_lamp_lightmap_sprites[building] = sprite
+	world_lamp_lightmap_viewport.render_target_update_mode = \
+		SubViewport.UPDATE_ONCE
+	_world_lamp_lightmap_dirty = false
 
 
 func _create_fog_layer() -> void:
@@ -808,6 +1242,7 @@ func _create_rain_reflection_viewport() -> void:
 
 	rain_reflection_proxy_root = Node2D.new()
 	rain_reflection_proxy_root.name = "ReflectedSceneProxies"
+	rain_reflection_proxy_root.y_sort_enabled = true
 	rain_reflection_viewport.add_child(rain_reflection_proxy_root)
 
 	var sky_layer := CanvasLayer.new()
@@ -984,22 +1419,38 @@ func _refresh_rain_reflection_sources() -> void:
 		var pivot_data := _rain_reflection_pivot_data(source, pivot_map)
 		if pivot_data.is_empty():
 			continue
+		pivot_data["pivot"] = _rain_reflection_pivot_point(
+			source,
+			pivot_data)
+		var owner_value: Variant = pivot_data.get("owner", null)
+		pivot_data["owner_key"] = owner_value \
+			if owner_value is Node2D else source
 		desired[source] = pivot_data
 	for source in desired:
+		var pivot_data: Dictionary = desired[source]
+		var owner_proxy := _ensure_rain_reflection_owner_proxy(
+			pivot_data["owner_key"],
+			pivot_data["pivot"])
 		var entry: Dictionary = rain_reflection_entries.get(source, {})
 		if entry.is_empty():
 			var clone := Sprite2D.new()
 			clone.name = "RainReflectionSprite"
 			clone.top_level = false
-			rain_reflection_proxy_root.add_child(clone)
+			owner_proxy.add_child(clone)
 			entry = {
 				"source": source,
 				"clone": clone,
 			}
 			rain_reflection_entries[source] = entry
-		var pivot_data: Dictionary = desired[source]
+		else:
+			var existing_clone := entry.get("clone") as Sprite2D
+			if existing_clone != null and is_instance_valid(existing_clone) \
+					and existing_clone.get_parent() != owner_proxy:
+				existing_clone.reparent(owner_proxy, false)
 		entry["pivot_owner"] = pivot_data["owner"]
 		entry["pivot_offset"] = pivot_data["offset"]
+		entry["owner_key"] = pivot_data["owner_key"]
+		entry["owner_proxy"] = owner_proxy
 		entry["generic_pivot"] = bool(pivot_data["generic"])
 		entry["dynamic"] = bool(pivot_data["dynamic"])
 	for source in rain_reflection_entries.keys():
@@ -1010,6 +1461,15 @@ func _refresh_rain_reflection_sources() -> void:
 		if clone != null and is_instance_valid(clone):
 			clone.queue_free()
 		rain_reflection_entries.erase(source)
+	for owner_key in rain_reflection_owner_proxies.keys():
+		var owner_proxy := rain_reflection_owner_proxies.get(
+			owner_key) as Node2D
+		if owner_proxy == null or not is_instance_valid(owner_proxy):
+			rain_reflection_owner_proxies.erase(owner_key)
+			continue
+		if owner_proxy.get_child_count() == 0:
+			rain_reflection_owner_proxies.erase(owner_key)
+			owner_proxy.queue_free()
 
 
 func _rain_reflection_building_pivot_offset(building: Building) -> Vector2:
@@ -1072,6 +1532,37 @@ func _rain_reflection_pivot_data(
 	}
 
 
+func _rain_reflection_pivot_point(
+		source: Sprite2D,
+		pivot_data: Dictionary) -> Vector2:
+	var owner_value: Variant = pivot_data.get("owner", null)
+	if owner_value is Node2D:
+		var owner := owner_value as Node2D
+		return owner.global_position + (
+			pivot_data.get("offset", Vector2.ZERO) as Vector2)
+	var local_rect := source.get_rect()
+	return source.to_global(Vector2(
+		local_rect.get_center().x,
+		local_rect.end.y))
+
+
+func _ensure_rain_reflection_owner_proxy(
+		owner_key: Variant,
+		pivot: Vector2) -> Node2D:
+	var proxy := rain_reflection_owner_proxies.get(owner_key) as Node2D
+	if proxy == null or not is_instance_valid(proxy):
+		proxy = Node2D.new()
+		proxy.name = "ReflectionOwner_%s" % (
+			str((owner_key as Node).get_instance_id())
+				if owner_key is Node else str(rain_reflection_owner_proxies.size()))
+		proxy.z_as_relative = true
+		proxy.z_index = 0
+		rain_reflection_proxy_root.add_child(proxy)
+		rain_reflection_owner_proxies[owner_key] = proxy
+	proxy.global_position = Vector2(0.0, pivot.y)
+	return proxy
+
+
 func _sync_rain_reflection_proxies(full_sync: bool = false) -> void:
 	for source in rain_reflection_entries.keys():
 		if source == null or not is_instance_valid(source):
@@ -1105,7 +1596,7 @@ func _sync_rain_reflection_proxies(full_sync: bool = false) -> void:
 		clone.material = sprite.material
 		clone.visible = sprite.is_visible_in_tree()
 		clone.z_index = sprite.z_index
-		clone.z_as_relative = sprite.z_as_relative
+		clone.z_as_relative = true
 		var pivot: Vector2
 		if bool(entry.get("generic_pivot", false)):
 			var local_rect := sprite.get_rect()
@@ -1118,6 +1609,12 @@ func _sync_rain_reflection_proxies(full_sync: bool = false) -> void:
 				continue
 			pivot = pivot_owner.global_position \
 				+ (entry.get("pivot_offset", Vector2.ZERO) as Vector2)
+		var owner_key: Variant = entry.get("owner_key", source)
+		var owner_proxy := _ensure_rain_reflection_owner_proxy(
+			owner_key,
+			pivot)
+		if clone.get_parent() != owner_proxy:
+			clone.reparent(owner_proxy, false)
 		var mirror := Transform2D(
 			Vector2(1.0, 0.0),
 			Vector2(0.0, -1.0),
@@ -1146,6 +1643,7 @@ func _setup_pines() -> void:
 			0.78)
 		sprite.material = pine_material
 		surface_meta[pine_material] = {
+			"render_canvas": sprite,
 			"snow_surface_scale": 1.0,
 			"snow_surface_top_gate_strength": 1.0,
 			"snow_surface_local_uv_mix": 1.0,
@@ -1320,6 +1818,7 @@ func _setup_building(building: Building) -> void:
 			wall_material.set_shader_parameter("occlusion_strength", 0.78)
 			surface_meta[wall_material] = {
 				"building": building,
+				"render_canvas": building.wall_texture,
 				"is_building_surface": true,
 				"is_wall": false,
 				"surface_kind": "tree",
@@ -1357,6 +1856,10 @@ func _setup_building(building: Building) -> void:
 				var fallback := _make_fallback_surface_material()
 				(node as Sprite2D).material = fallback
 				materials.append(fallback)
+				surface_meta[fallback] = {
+					"building": building,
+					"render_canvas": node,
+				}
 
 	if building.interior_texture != null \
 			and building.interior_texture.texture != null:
@@ -1364,6 +1867,10 @@ func _setup_building(building: Building) -> void:
 		building.interior_texture.material = interior
 		materials.append(interior)
 		interior_materials[building] = interior
+		surface_meta[interior] = {
+			"building": building,
+			"render_canvas": building.interior_texture,
+		}
 	if building.ground_terrain != null:
 		var terrain_material := _make_terrain_ground_material(building, layers)
 		building.ground_terrain.material = terrain_material
@@ -1393,6 +1900,7 @@ func _make_building_ground_face_material(
 		0.84)
 	surface_meta[material] = {
 		"building": building,
+		"render_canvas": building.ground_face,
 		"is_building_surface": true,
 		"surface_kind": "ground_face",
 		"snow_layer_kind": "ground",
@@ -1418,6 +1926,7 @@ func _make_terrain_ground_material(
 		0.84)
 	surface_meta[material] = {
 		"building": building,
+		"render_canvas": building.ground_terrain,
 		"is_building_surface": true,
 		"surface_kind": "ground_terrain",
 		"snow_layer_kind": "ground",
@@ -1438,6 +1947,8 @@ func _make_building_surface_material(
 		var fallback_is_wall := prefix == "wall" and receives_projection
 		surface_meta[fallback] = {
 			"building": building,
+			"render_canvas": building.wall_texture \
+				if prefix == "wall" else building.roof_texture,
 			"is_building_surface": true,
 			"is_wall": fallback_is_wall,
 			"apply_wall_facing_gate": false,
@@ -1516,6 +2027,8 @@ func _make_building_surface_material(
 		PLAYER_SHADOW_HEIGHT_PX)
 	surface_meta[material] = {
 		"building": building,
+		"render_canvas": building.wall_texture \
+			if prefix == "wall" else building.roof_texture,
 		"is_building_surface": true,
 		"is_wall": is_wall,
 		"apply_wall_facing_gate": apply_gate,
@@ -1685,6 +2198,192 @@ func _ensure_lamp_glow(building: Building) -> void:
 			glow,
 			building.roof_texture.get_index())
 	lamp_glows[building] = glow
+
+
+func _ensure_lamp_ground_overlay(building: Building) -> Sprite2D:
+	if building == null or not is_instance_valid(building):
+		return null
+	if lamp_ground_overlays.has(building):
+		return lamp_ground_overlays[building] as Sprite2D
+	if _lamp_overlay_root == null:
+		return null
+	var overlay := Sprite2D.new()
+	overlay.name = "CachedLampGroundLight"
+	overlay.texture = radial_texture
+	overlay.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	overlay.z_index = 0
+	var material := ShaderMaterial.new()
+	material.shader = LAMP_GROUND_OVERLAY_SHADER
+	material.set_shader_parameter(
+		"static_shadow_mask",
+		neutral_occlusion)
+	material.set_shader_parameter("use_static_shadow", false)
+	material.set_shader_parameter(
+		"overlay_strength",
+		WORLD_LAMP_LIGHTMAP_STRENGTH)
+	overlay.material = material
+	_lamp_overlay_root.add_child(overlay)
+	lamp_ground_overlays[building] = overlay
+	return overlay
+
+
+func _ensure_lamp_shadow_cache_entry(
+		building: Building,
+		candidate: Dictionary) -> Dictionary:
+	var entry: Dictionary = lamp_shadow_cache.get(building, {})
+	if entry.is_empty():
+		entry = {
+			"texture": null,
+			"dirty": true,
+			"baking": false,
+			"generation": 0,
+			"extent_px": 0.0,
+		}
+		lamp_shadow_cache[building] = entry
+	entry["center"] = candidate.get("position", Vector2.ZERO)
+	entry["height_px"] = float(candidate.get("shadow_height", 180.0))
+	entry["range_px"] = maxf(
+		float(candidate.get("attenuation_range", 520.0)),
+		32.0)
+	entry["extent_px"] = maxf(float(entry["range_px"]) * 2.0, 64.0)
+	if bool(entry.get("dirty", false)):
+		_queue_lamp_shadow_cache_rebuild(building)
+	return entry
+
+
+func _prime_lamp_shadow_cache(building: Building) -> void:
+	if building == null or not is_instance_valid(building):
+		return
+	if str(building.data.get("lighting_kind", "")) != "street_lamp":
+		return
+	var lamp_config: Dictionary = building.data.get(
+		"street_lamp_lighting", {})
+	var default_lamp: Dictionary = config.get("lamp", {})
+	var center: Vector2 = building.global_position + Vector2(
+		building.footprint.x * 32.0 * 0.5,
+		building.footprint.y * 32.0 * 0.5)
+	var range_px := maxf(float(lamp_config.get(
+		"range_px",
+		default_lamp.get("range_px", 260.0))), 1.0)
+	_ensure_lamp_shadow_cache_entry(building, {
+		"position": center,
+		"shadow_height": float(lamp_config.get(
+			"shadow_light_height_px",
+			default_lamp.get("shadow_light_height_px", 180.0))),
+		"shadow_range": float(lamp_config.get(
+			"shadow_range_px",
+			default_lamp.get("shadow_range_px", 360.0))),
+		"attenuation_range": range_px * 2.0,
+	})
+
+
+func _queue_lamp_shadow_cache_rebuild(building: Building) -> void:
+	if building == null or not is_instance_valid(building):
+		return
+	if _lamp_cache_queue.has(building):
+		return
+	var entry: Dictionary = lamp_shadow_cache.get(building, {})
+	if entry.is_empty():
+		return
+	entry["dirty"] = true
+	lamp_shadow_cache[building] = entry
+	_lamp_cache_queue.append(building)
+	_schedule_world_lamp_lightmap_rebuild()
+
+
+func _invalidate_lamp_shadow_caches_near(
+		world_position: Vector2,
+		radius_cells: float = LAMP_CACHE_INVALIDATE_RADIUS_CELLS) -> void:
+	var radius_px := radius_cells * float(World.CELL)
+	for building_value in lamp_shadow_cache.keys():
+		var lamp := building_value as Building
+		if lamp == null or not is_instance_valid(lamp):
+			lamp_shadow_cache.erase(building_value)
+			continue
+		var entry: Dictionary = lamp_shadow_cache[building_value]
+		var center: Vector2 = entry.get("center", lamp.global_position)
+		if center.distance_to(world_position) > radius_px:
+			continue
+		entry["generation"] = int(entry.get("generation", 0)) + 1
+		entry["dirty"] = true
+		lamp_shadow_cache[lamp] = entry
+		_queue_lamp_shadow_cache_rebuild(lamp)
+
+
+func _process_lamp_shadow_cache_queue() -> void:
+	if _lamp_cache_baking or _lamp_cache_queue.is_empty():
+		return
+	if DisplayServer.get_name() == "headless":
+		while not _lamp_cache_queue.is_empty():
+			var skipped := _lamp_cache_queue.pop_front() as Building
+			var skipped_entry: Dictionary = lamp_shadow_cache.get(skipped, {})
+			if not skipped_entry.is_empty():
+				skipped_entry["dirty"] = false
+				lamp_shadow_cache[skipped] = skipped_entry
+		return
+	_lamp_cache_baking = true
+	_bake_next_lamp_shadow_cache()
+
+
+func _bake_next_lamp_shadow_cache() -> void:
+	while not _lamp_cache_queue.is_empty():
+		var building := _lamp_cache_queue.pop_front() as Building
+		if building == null or not is_instance_valid(building):
+			continue
+		if str(building.data.get("lighting_kind", "")) != "street_lamp":
+			continue
+		var entry: Dictionary = lamp_shadow_cache.get(building, {})
+		if entry.is_empty() or not bool(entry.get("dirty", false)):
+			continue
+		var generation := int(entry.get("generation", 0))
+		entry["baking"] = true
+		lamp_shadow_cache[building] = entry
+		var texture: ImageTexture = await rig.bake_static_lamp_mask(
+			entry.get("center", Vector2.ZERO),
+			float(entry.get("height_px", 180.0)),
+			float(entry.get("range_px", 360.0)),
+			LAMP_SHADOW_CACHE_TEXTURE_SIZE,
+			building)
+		if not is_instance_valid(building) \
+				or not lamp_shadow_cache.has(building):
+			_lamp_cache_baking = false
+			return
+		entry = lamp_shadow_cache[building]
+		entry["baking"] = false
+		if int(entry.get("generation", 0)) == generation:
+			entry["dirty"] = false
+			if texture != null:
+				entry["texture"] = texture
+			_schedule_world_lamp_lightmap_rebuild()
+		else:
+			entry["dirty"] = true
+			_lamp_cache_queue.append(building)
+		lamp_shadow_cache[building] = entry
+		_lamp_cache_baking = false
+		return
+	_lamp_cache_baking = false
+
+
+func _on_building_proxy_geometry_changed(building: Building) -> void:
+	if building == null or not is_instance_valid(building):
+		return
+	_rebuild_proxies()
+	_invalidate_lamp_shadow_caches_near(
+		building.global_position + Vector2(building.footprint) * 16.0)
+
+
+func _remove_lamp_cached_resources(building: Building) -> void:
+	var overlay := lamp_ground_overlays.get(building) as Sprite2D
+	if overlay != null and is_instance_valid(overlay):
+		overlay.queue_free()
+	lamp_ground_overlays.erase(building)
+	lamp_shadow_cache.erase(building)
+	_schedule_world_lamp_lightmap_rebuild()
+	_lamp_realtime_alpha.erase(building)
+	_lamp_selected_realtime.erase(building)
+	var queue_index := _lamp_cache_queue.find(building)
+	if queue_index >= 0:
+		_lamp_cache_queue.remove_at(queue_index)
 
 
 func _window_lamp_light_style() -> Dictionary:
@@ -1865,7 +2564,8 @@ func _collect_window_light_candidates(
 	for building_key in portal_entries.keys():
 		var building := building_key as Building
 		if building == null or not is_instance_valid(building) \
-				or not building.is_open_at(hour):
+				or not building.is_open_at(hour) \
+				or not building.render_chunk_visible():
 			continue
 		var entry: Dictionary = portal_entries.get(building, {})
 		var sprites: Array = entry.get("emission_sprites", [])
@@ -1991,6 +2691,8 @@ func _update_window_effects(
 		var entry: Dictionary = portal_entries.get(building, {})
 		if building == null or not is_instance_valid(building) or entry.is_empty():
 			continue
+		if not building.render_chunk_visible():
+			continue
 		var is_open := building.is_open_at(hour)
 		var emission_strength := night_factor * (1.0 if is_open else 0.0)
 		var sprites: Array = entry.get("emission_sprites", [])
@@ -2010,7 +2712,347 @@ func _update_window_effects(
 
 
 
-func _update_lamp_state(hour: float, sun_energy: float = -1.0) -> Dictionary:
+func _update_lamp_state(
+		hour: float,
+		sun_energy: float = -1.0,
+		delta: float = -1.0,
+		light_state: Dictionary = {}) -> Dictionary:
+	var state := light_state if not light_state.is_empty() \
+		else _sample_light_state(hour)
+	if sun_energy < 0.0:
+		sun_energy = float(state.get("sun_energy", 0.0))
+	var actor_shadow_daylight := _actor_shadow_daylight_for_state(state)
+	_actor_shadow_depth_scale = lerpf(
+		ACTOR_SHADOW_NIGHT_DEPTH_SCALE,
+		ACTOR_SHADOW_DAY_DEPTH_SCALE,
+		actor_shadow_daylight)
+	_actor_shadow_alpha_cap = lerpf(
+		ACTOR_SHADOW_NIGHT_ALPHA_CAP,
+		ACTOR_SHADOW_DAY_ALPHA_CAP,
+		actor_shadow_daylight)
+	var default_lamp: Dictionary = config.get("lamp", {})
+	var reference: Vector2 = camera.get_screen_center_position() \
+		if camera != null \
+		else world.player_avatar.global_position
+	var viewport_rect := _lamp_viewport_world_rect()
+	var candidates: Array[Dictionary] = []
+	_lamp_spatial_candidates.clear()
+	var static_lamp_energy := 0.0
+	var static_lamp_color := Color.from_string(
+		str(default_lamp.get("color", "#ffd072")),
+		Color(1.0, 0.82, 0.42))
+	var visible_lamp_buildings: Dictionary = {}
+	for building in _street_lamps:
+		if building == null or not is_instance_valid(building):
+			continue
+		_ensure_lamp_glow(building)
+		var lamp_config: Dictionary = building.data.get(
+			"street_lamp_lighting", {})
+		var energy := float(building.lamp_energy_at(hour))
+		if energy > static_lamp_energy:
+			static_lamp_energy = energy
+			static_lamp_color = Color.from_string(
+				str(lamp_config.get("color", "#ffd36a")),
+				Color(1.0, 0.82, 0.42))
+		var center: Vector2 = building.global_position + Vector2(
+			building.footprint.x * 32.0 * 0.5,
+			building.footprint.y * 32.0 * 0.5)
+		var glow := lamp_glows.get(building) as Sprite2D
+		if glow != null:
+			var glow_color := Color.from_string(
+				str(lamp_config.get("color", "#ffd36a")),
+				Color(1.0, 0.82, 0.42))
+			var glow_material := glow.material as ShaderMaterial
+			if glow_material != null:
+				glow_material.set_shader_parameter(
+					"glow_color", glow_color)
+				glow_material.set_shader_parameter(
+					"opacity",
+					energy
+						* float(lamp_config.get("glow_energy", 0.8))
+						* float(lighting_tuning.get(
+							"lamp_head_opacity",
+							LAMP_HEAD_OPACITY)))
+				glow_material.set_shader_parameter(
+					"brightness",
+					float(lighting_tuning.get(
+						"lamp_head_brightness",
+						LAMP_HEAD_BRIGHTNESS)))
+		var in_range := viewport_rect.has_point(center)
+		if glow != null:
+			glow.visible = in_range and energy > 0.002
+		var overlay := lamp_ground_overlays.get(building) as Sprite2D
+		if overlay != null:
+			overlay.visible = false
+		if not in_range or energy <= 0.002:
+			_lamp_realtime_alpha.erase(building)
+			continue
+		visible_lamp_buildings[building] = true
+		var light_color := Color.from_string(
+			str(lamp_config.get("color", "#ffd36a")),
+			Color(1.0, 0.82, 0.42))
+		var light_range := maxf(float(lighting_tuning.get(
+			"lamp_ground_range_px",
+			lamp_config.get(
+				"range_px",
+				default_lamp.get("range_px", 260.0)))), 1.0)
+		var attenuation_range := light_range * float(lighting_tuning.get(
+			"lamp_ground_attenuation_multiplier", 2.0))
+		var shadow_range := float(lamp_config.get(
+			"shadow_range_px",
+			default_lamp.get("shadow_range_px", 360.0)))
+		var camera_distance := reference.distance_to(center)
+		var lamp_cull_mask := LIGHT_LAYER_ALL_MASK
+		var candidate := {
+			"building": building,
+			"distance": camera_distance,
+			"camera_score": energy / (1.0 + camera_distance / 1200.0),
+			"position": center,
+			"height": float(lamp_config.get(
+				"height_px",
+				default_lamp.get("head_height_px", 58.0))),
+			"range": light_range,
+			"attenuation_range": attenuation_range,
+			"attenuation_power": float(lighting_tuning.get(
+				"lamp_ground_falloff_power", 4.0)),
+			"attenuation_curve": 0.0,
+			"ground_ellipse_aspect": 1.0 / maxf(
+				float(lighting_tuning.get(
+					"lamp_ground_ellipse_height_ratio",
+					1.0 / sqrt(2.0))),
+				0.05),
+			"color": light_color,
+			"energy": energy
+				* float(lamp_config.get("player_energy", 2.6))
+				* float(lighting_tuning.get(
+					"lamp_ground_energy_scale", 1.0)),
+			"lamp_energy": energy,
+			"shadow_height": float(lamp_config.get(
+				"shadow_light_height_px",
+				default_lamp.get("shadow_light_height_px", 180.0))),
+			"shadow_range": shadow_range,
+			"lamp_proxy_cull_mask": lamp_cull_mask,
+			# Match the visible real-time ground pool. Shadow range only
+			# controls occluder bake coverage, not the additive light footprint.
+			"overlay_extent_px": maxf(
+				attenuation_range * 2.0,
+				64.0),
+		}
+		candidates.append(candidate)
+		var spatial_cell := Vector2i(
+			floori(center.x / LAMP_SPATIAL_CELL_PX),
+			floori(center.y / LAMP_SPATIAL_CELL_PX))
+		var spatial_lights: Array = _lamp_spatial_candidates.get(
+			spatial_cell,
+			[])
+		spatial_lights.append(candidate)
+		_lamp_spatial_candidates[spatial_cell] = spatial_lights
+		var cache_entry := _ensure_lamp_shadow_cache_entry(
+			building,
+			candidate)
+	_world_lamp_lightmap_color = static_lamp_color.lerp(
+		Color("#4fa83c"),
+		LAMP_CACHED_GREEN_MIX)
+	_world_lamp_lightmap_energy = static_lamp_energy
+	for building_key in _lamp_realtime_alpha.keys():
+		if not visible_lamp_buildings.has(building_key):
+			_lamp_realtime_alpha.erase(building_key)
+	_lamp_selected_realtime.clear()
+	_lamp_realtime_alpha.clear()
+	var player_avatar = world.get("player_avatar")
+	var player_controlled := player_avatar != null \
+		and is_instance_valid(player_avatar) \
+		and bool(player_avatar.get("controlled"))
+	var player_foot := _player_foot_position() if player_controlled \
+		else Vector2.ZERO
+	if player_controlled:
+		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var a_position: Vector2 = a["position"]
+			var b_position: Vector2 = b["position"]
+			return player_foot.distance_squared_to(a_position) \
+				< player_foot.distance_squared_to(b_position))
+	else:
+		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return float(a["camera_score"]) > float(b["camera_score"]))
+	if sun_energy < 0.0:
+		sun_energy = float(state.get("sun_energy", 0.0))
+	var window_candidates := _collect_window_light_candidates(
+		hour,
+		sun_energy,
+		reference)
+	window_candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["distance"]) < float(b["distance"]))
+	var ground_lights: Array[Dictionary] = []
+	for window_candidate in window_candidates:
+		if ground_lights.size() >= mini(16, MAX_LOCAL_LIGHTS):
+			break
+		if not viewport_rect.has_point(window_candidate["position"]):
+			continue
+		ground_lights.append(window_candidate)
+	var street_budget := maxi(0, MAX_LOCAL_LIGHTS - ground_lights.size())
+	var street_count := mini(candidates.size(), street_budget)
+	var surface_lights: Array[Dictionary] = []
+	for index in range(street_count):
+		surface_lights.append(candidates[index])
+	surface_lights.append_array(ground_lights)
+	var shadow_limit := _lamp_realtime_shadow_limit()
+	var shadow_count := mini(street_count, shadow_limit)
+	if surface_lights.is_empty():
+		return {
+			"active": static_lamp_energy > 0.002 or not candidates.is_empty(),
+			"lights": [],
+			"ground_lights": [],
+			"shadow_count": 0,
+			"position": Vector2.ZERO,
+			"energy": 0.0,
+			"color": static_lamp_color,
+			"height": float(default_lamp.get("head_height_px", 58.0)),
+			"range": float(default_lamp.get("range_px", 260.0)),
+			"shadow_height": float(
+				default_lamp.get("shadow_light_height_px", 180.0)),
+			"shadow_range": float(
+				default_lamp.get("shadow_range_px", 360.0)),
+			"shadow_strength": float(
+				default_lamp.get("shadow_strength", 0.88)),
+			"shadow_limit": 0,
+			"static_lamp_energy": static_lamp_energy,
+			"static_lamp_color": static_lamp_color,
+			"lamp_candidate_count": candidates.size(),
+			"player_shadow_priority": player_controlled,
+		}
+	var primary: Dictionary = surface_lights[0]
+	return {
+		"active": true,
+		"lights": surface_lights,
+		"ground_lights": ground_lights,
+		"shadow_count": shadow_count,
+		"position": primary["position"],
+		"energy": primary["energy"],
+		"color": primary["color"],
+		"height": primary["height"],
+		"range": primary["range"],
+		"shadow_height": float(primary.get(
+			"shadow_height",
+			default_lamp.get("shadow_light_height_px", 180.0))),
+		"shadow_range": float(primary.get(
+			"shadow_range", default_lamp.get("shadow_range_px", 360.0))),
+		"shadow_strength": float(
+			default_lamp.get("shadow_strength", 0.88)),
+		"shadow_limit": shadow_limit,
+		"static_lamp_energy": static_lamp_energy,
+		"static_lamp_color": static_lamp_color,
+		"lamp_candidate_count": candidates.size(),
+		"player_shadow_priority": player_controlled,
+	}
+
+
+func _lamp_viewport_world_rect() -> Rect2:
+	if camera == null:
+		return Rect2(Vector2(-INF, -INF), Vector2(INF, INF))
+	var viewport_size := Vector2(get_viewport().get_visible_rect().size)
+	var visible_size := viewport_size / Vector2(
+		maxf(camera.zoom.x, 0.001),
+		maxf(camera.zoom.y, 0.001))
+	var center := camera.get_screen_center_position()
+	return Rect2(
+		center - visible_size * 0.5,
+		visible_size).grow(
+			float(LAMP_VIEWPORT_CULL_MARGIN_CELLS * World.CELL))
+
+
+func _lamp_realtime_shadow_limit() -> int:
+	if camera == null:
+		return LAMP_REALTIME_SHADOW_MIN
+	var minimum_zoom := float(camera.get("min_zoom"))
+	var maximum_zoom := float(camera.get("max_zoom"))
+	if maximum_zoom <= minimum_zoom:
+		return LAMP_REALTIME_SHADOW_MAX
+	var zoom_t := clampf(
+		(camera.zoom.x - minimum_zoom)
+			/ (maximum_zoom - minimum_zoom),
+		0.0,
+		1.0)
+	return roundi(lerpf(
+		float(LAMP_REALTIME_SHADOW_MAX),
+		float(LAMP_REALTIME_SHADOW_MIN),
+		zoom_t))
+
+
+func _lamp_overlay_ambient_tint(state: Dictionary) -> Color:
+	var sky: Color = state.get("sky_color", Color.WHITE)
+	var bounce: Color = state.get("bounce_color", Color.WHITE)
+	var sun: Color = state.get("sun_color", Color.WHITE)
+	var tint := Color.WHITE.lerp(
+		sky.lerp(bounce, 0.42),
+		0.12).lerp(sun, 0.05)
+	var energy := clampf(
+		0.82
+			+ float(state.get("sky_energy", 0.0)) * 0.12
+			+ float(state.get("sun_energy", 0.0)) * 0.06,
+		0.80,
+		1.0)
+	return Color(tint.r * energy, tint.g * energy, tint.b * energy, 1.0)
+
+
+func _update_lamp_ground_overlay(
+		building: Building,
+		candidate: Dictionary,
+		cache_entry: Dictionary,
+		ambient_tint: Color,
+		realtime_fade: float) -> void:
+	var overlay := _ensure_lamp_ground_overlay(building)
+	if overlay == null:
+		return
+	var extent := maxf(float(candidate.get("overlay_extent_px", 512.0)), 64.0)
+	var ellipse_ratio := 1.0 / maxf(
+		float(candidate.get("ground_ellipse_aspect", 1.0)),
+		0.05)
+	overlay.position = candidate.get("position", Vector2.ZERO)
+	overlay.scale = Vector2(
+		extent / 128.0,
+		extent * ellipse_ratio / 128.0)
+	overlay.visible = true
+	var material := overlay.material as ShaderMaterial
+	if material == null:
+		return
+	var mask_texture := cache_entry.get("texture") as Texture2D
+	material.set_shader_parameter(
+		"static_shadow_mask",
+		mask_texture if mask_texture != null else neutral_occlusion)
+	material.set_shader_parameter(
+		"use_static_shadow",
+		mask_texture != null)
+	material.set_shader_parameter(
+		"lamp_color",
+		(candidate.get("color", Color.WHITE) as Color).lerp(
+			Color("#4fa83c"), LAMP_CACHED_GREEN_MIX))
+	material.set_shader_parameter("ambient_tint", ambient_tint)
+	material.set_shader_parameter(
+		"light_energy",
+		float(candidate.get("energy", 0.0)))
+	material.set_shader_parameter("realtime_fade", realtime_fade)
+	material.set_shader_parameter(
+		"falloff_power",
+		float(candidate.get("attenuation_power", 4.0)))
+	material.set_shader_parameter(
+		"overlay_strength",
+		float(lighting_tuning.get(
+			"lamp_cached_overlay_strength",
+			WORLD_LAMP_LIGHTMAP_STRENGTH)))
+	material.set_shader_parameter(
+		"shadow_strength",
+		float(lighting_tuning.get(
+			"lamp_cached_shadow_strength", 0.9)))
+	material.set_shader_parameter(
+		"ground_energy_scale",
+		float(lighting_tuning.get(
+			"lamp_cached_ground_energy_scale",
+			LAMP_CACHED_GROUND_ENERGY_SCALE)))
+
+
+func _update_lamp_state_legacy(
+		hour: float,
+		sun_energy: float = -1.0) -> Dictionary:
 	var candidates: Array[Dictionary] = []
 	var default_lamp: Dictionary = config.get("lamp", {})
 	var reference: Vector2 = camera.global_position if camera != null \
@@ -2061,12 +3103,7 @@ func _update_lamp_state(hour: float, sun_energy: float = -1.0) -> Dictionary:
 			"lamp_ground_range_px",
 			light_range)), 1.0)
 		var camera_distance := sqrt(reference.distance_squared_to(center))
-		var lamp_proxy_layer := int(street_lamp_occlusion_layers.get(
-			building,
-			0))
 		var lamp_cull_mask := LIGHT_LAYER_ALL_MASK
-		if lamp_proxy_layer != 0:
-			lamp_cull_mask &= ~lamp_proxy_layer
 		candidates.append({
 			"building": building,
 			"distance": camera_distance,
@@ -2308,40 +3345,127 @@ func _update_surface_parameters(
 		sun_screen: Vector3,
 		lamp_state: Dictionary,
 		delta: float,
-		hour: float) -> void:
-	_grass_noise_shadow_time += _fog_time_delta(delta)
-	_water_time += _fog_time_delta(delta)
+		hour: float,
+		force: bool = false) -> void:
+	_surface_parameter_elapsed += maxf(delta, 0.0)
+	var update_interval := 1.0 / maxf(SURFACE_PARAMETER_UPDATE_HZ, 1.0)
+	if not force and _surface_parameter_elapsed < update_interval:
+		return
+	var accumulated_delta := _surface_parameter_elapsed
+	_surface_parameter_elapsed = 0.0
+	_force_surface_material_update = force
+	_grass_noise_shadow_time += _fog_time_delta(accumulated_delta)
+	_water_time += _fog_time_delta(accumulated_delta)
 	var viewport_size := Vector2(get_viewport().get_visible_rect().size)
 	for material in ground_materials:
 		if material == null or not is_instance_valid(material):
 			continue
+		_profile_ground_material_total += 1
+		if not _should_update_surface_material(material):
+			continue
+		_profile_ground_material_updates += 1
 		_set_material_parameters(
 			material,
 			state,
 			sun_screen,
 			lamp_state,
 			viewport_size,
-			hour)
+			hour,
+			true)
 		_set_rain_material_parameters(material)
 		_set_buildable_water_parameters(material)
+	var surface_candidates: Array[ShaderMaterial] = []
 	for material in surface_materials:
 		if material == null or not is_instance_valid(material):
 			continue
-		_set_material_parameters(
-			material,
-			state,
-			sun_screen,
-			lamp_state,
-			viewport_size,
-			hour)
-		material.set_shader_parameter(
-			"sun_screen_direction",
-			sun_screen)
-		material.set_shader_parameter("camera_zoom", camera.zoom if camera != null else Vector2.ONE)
-		material.set_shader_parameter("viewport_size_px", viewport_size)
-		_update_wall_shadow_parameters(material)
+		_profile_surface_material_total += 1
+		if not _should_update_surface_material(material):
+			continue
+		surface_candidates.append(material)
+	var update_count := surface_candidates.size()
+	if not force and update_count > SURFACE_MATERIAL_UPDATE_BUDGET:
+		update_count = SURFACE_MATERIAL_UPDATE_BUDGET
+	if update_count > 0:
+		var start_index := _surface_material_update_cursor \
+			% surface_candidates.size()
+		for offset in range(update_count):
+			var candidate_index := (
+				start_index + offset) % surface_candidates.size()
+			var material := surface_candidates[candidate_index]
+			_profile_surface_material_updates += 1
+			_update_surface_material_parameters(
+				material,
+				state,
+				sun_screen,
+				lamp_state,
+				viewport_size,
+				hour)
+		_surface_material_update_cursor = (
+			start_index + update_count) % surface_candidates.size()
+	if actor_world_light_material != null:
+		actor_world_light_material.set_shader_parameter(
+			"ambient_light",
+			clampf(
+				0.16
+					+ float(state.get("sun_energy", 0.0)) * 0.82
+					+ float(state.get("sky_energy", 0.0)) * 0.55,
+				0.16,
+				1.05))
+	_apply_world_lamp_lightmap_parameters(actor_world_light_material)
 	_update_interior_lighting(state)
 	_update_season_grade(state)
+	_force_surface_material_update = false
+
+
+func _update_surface_material_parameters(
+		material: ShaderMaterial,
+		state: Dictionary,
+		sun_screen: Vector3,
+		lamp_state: Dictionary,
+		viewport_size: Vector2,
+		hour: float) -> void:
+	var material_meta: Dictionary = surface_meta.get(material, {})
+	var world_lamp_only := bool(material_meta.get(
+		"use_world_lamp_lightmap",
+		false))
+	_set_material_parameters(
+		material,
+		state,
+		sun_screen,
+		lamp_state,
+		viewport_size,
+		hour,
+		world_lamp_only)
+	_set_cached_shader_parameter(
+		material,
+		"sun_screen_direction",
+		sun_screen)
+	_set_cached_shader_parameter(
+		material,
+		"camera_zoom",
+		camera.zoom if camera != null else Vector2.ONE)
+	_set_cached_shader_parameter(
+		material,
+		"viewport_size_px",
+		viewport_size)
+	_update_wall_shadow_parameters(material)
+
+
+func _should_update_surface_material(material: ShaderMaterial) -> bool:
+	if _force_surface_material_update:
+		return true
+	var meta: Dictionary = surface_meta.get(material, {})
+	var building_value: Variant = meta.get("building", null)
+	if building_value is Building:
+		var building := building_value as Building
+		if is_instance_valid(building) \
+				and not building.render_chunk_visible():
+			return false
+	var canvas := meta.get("render_canvas") as CanvasItem
+	if canvas != null and is_instance_valid(canvas) \
+			and not canvas.is_visible_in_tree():
+		return false
+	return true
 
 
 func _update_season_grade(state: Dictionary) -> void:
@@ -2367,13 +3491,20 @@ func _update_season_grade(state: Dictionary) -> void:
 	var tint := Color.WHITE.lerp(grade_color, grade_strength)
 	tint.a = 1.0
 	var sun_response := smoothstep(0.02, 0.98, sun_energy)
+	var season_saturation := clampf(
+		float(state.get("grade_saturation", 1.0)),
+		0.0,
+		1.5)
 	post_material.set_shader_parameter("tint", tint)
 	post_material.set_shader_parameter(
 		"contrast",
-		0.98 + sun_response * 0.09 + sky_energy * 0.025 * daylight)
+		0.98 + daylight * (
+			0.05 + sun_response * 0.12 + sky_energy * 0.035))
 	post_material.set_shader_parameter(
 		"saturation",
-		0.98 + sun_response * 0.10 + bounce_energy * 0.10 * daylight)
+		(0.98 + daylight * (
+			0.08 + sun_response * 0.14 + bounce_energy * 0.10))
+			* season_saturation)
 
 
 func _update_wall_shadow_parameters(material: ShaderMaterial) -> void:
@@ -2388,20 +3519,27 @@ func _update_wall_shadow_parameters(material: ShaderMaterial) -> void:
 		return
 	var is_building_surface := bool(
 		meta.get("is_building_surface", false))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"ignore_self_projected_shadow",
 		is_building_surface)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"apply_wall_facing_gate",
 		bool(meta.get("apply_wall_facing_gate", false)))
 	var is_wall := bool(meta.get("is_wall", false))
-	material.set_shader_parameter("apply_wall_shadow_projection", is_wall)
+	_set_cached_shader_parameter(
+		material,
+		"apply_wall_shadow_projection",
+		is_wall)
 	if is_wall and building.wall_texture != null:
-		material.set_shader_parameter(
+		_set_cached_shader_parameter(
+			material,
 			"wall_shadow_rect_uv",
 			_wall_shadow_rect_uv(building))
 	if is_building_surface:
-		material.set_shader_parameter(
+		_set_cached_shader_parameter(
+			material,
 			"self_shadow_world_rect",
 			_building_shadow_world_rect(building))
 
@@ -2473,7 +3611,9 @@ func _building_shadow_world_rect(building: Building) -> Vector4:
 	return Vector4(minimum.x, minimum.y, maximum.x, maximum.y)
 
 
-func _update_interior_lighting(state: Dictionary) -> void:
+func _update_interior_lighting(
+		state: Dictionary,
+		force: bool = false) -> void:
 	var continuous_hour := GameClock.current_hour()
 	for building_key in interior_materials.keys().duplicate():
 		if not is_instance_valid(building_key):
@@ -2482,7 +3622,8 @@ func _update_interior_lighting(state: Dictionary) -> void:
 		var building := building_key as Building
 		var material := interior_materials.get(building) as ShaderMaterial
 		if building == null or material == null \
-				or not is_instance_valid(material):
+				or not is_instance_valid(material) \
+				or not (force or building.interior_visible()):
 			continue
 		var center := building.global_position + Vector2(
 			building.footprint.x * 32.0 * 0.5,
@@ -2518,86 +3659,137 @@ func _set_material_parameters(
 		sun_screen: Vector3,
 		lamp_state: Dictionary,
 		_viewport_size: Vector2,
-		hour: float) -> void:
+		hour: float,
+		world_lamp_only: bool = false) -> void:
 	var cloud_settings: Dictionary = WorldWeather.config.get(
 		"cloud_shadow",
 		{})
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_shadow_noise_texture",
 		WEATHER_NOISE_TEXTURE)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_shadow_direct_strength",
 		_cloud_shadow_direct_strength * _cloud_shadow_strength)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_shadow_ambient_strength",
 		_cloud_shadow_ambient_strength * _cloud_shadow_strength)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_shadow_coverage",
 		_cloud_shadow_coverage)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_shadow_softness",
 		float(cloud_settings.get("softness", 0.14)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_shadow_world_scale",
 		float(cloud_settings.get("noise_scale_px", 1200.0)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_shadow_y_compression",
 		float(cloud_settings.get("y_compression", 1.414214)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_shadow_offset_px",
 		_cloud_shadow_offset_world_px())
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_hole_size",
 		float(cloud_shadow_tuning.get("large_hole_size", 3.0)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"cloud_hole_amount",
 		float(cloud_shadow_tuning.get("large_hole_amount", 1.0)))
-	material.set_shader_parameter("sun_direction", sun_screen)
-	material.set_shader_parameter("sun_screen_direction", sun_screen)
-	material.set_shader_parameter("sun_color", state["sun_color"])
-	material.set_shader_parameter("sun_energy", float(state["sun_energy"]))
-	material.set_shader_parameter("sky_color", state["sky_color"])
-	material.set_shader_parameter("sky_energy", float(state["sky_energy"]))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(material, "sun_direction", sun_screen)
+	_set_cached_shader_parameter(
+		material,
+		"sun_screen_direction",
+		sun_screen)
+	_set_cached_shader_parameter(
+		material,
+		"sun_color",
+		state["sun_color"])
+	_set_cached_shader_parameter(
+		material,
+		"sun_energy",
+		float(state["sun_energy"]))
+	_set_cached_shader_parameter(
+		material,
+		"sky_color",
+		state["sky_color"])
+	_set_cached_shader_parameter(
+		material,
+		"sky_energy",
+		float(state["sky_energy"]))
+	_set_cached_shader_parameter(
+		material,
 		"bounce_color",
 		state.get("bounce_color", Color("#57C49A")))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"bounce_energy",
 		float(state.get("bounce_energy", 0.16)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"shadow_alpha",
 		float(state.get("shadow_alpha", 1.0)))
-	material.set_shader_parameter("exposure", float(state["exposure"]))
+	_set_cached_shader_parameter(
+		material,
+		"exposure",
+		float(state["exposure"]))
+	var material_lights: Array = lamp_state.get(
+		"ground_lights" if world_lamp_only else "lights",
+		[])
+	var material_shadow_count := 0 if world_lamp_only \
+		else int(lamp_state.get("shadow_count", 0))
 	_set_local_light_arrays(
 		material,
-		lamp_state["lights"],
-		int(lamp_state.get("shadow_count", 0)))
-	material.set_shader_parameter(
+		material_lights,
+		material_shadow_count)
+	_apply_world_lamp_lightmap_parameters(material)
+	_set_cached_shader_parameter(
+		material,
+		"surface_use_world_lamp_lightmap",
+		world_lamp_only)
+	_set_cached_shader_parameter(
+		material,
 		"lamp_shadow_strength",
 		float(lamp_state["shadow_strength"]))
 	var grass_shadow: Dictionary = config.get("grass_noise_shadow", {})
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"grass_noise_shadow_texture",
 		WEATHER_NOISE_TEXTURE)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"grass_noise_shadow_time",
 		_grass_noise_shadow_time)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"grass_noise_shadow_offset_px",
 		_grass_noise_shadow_offset)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"grass_noise_shadow_rotation",
 		_grass_noise_shadow_rotation)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"grass_noise_shadow_scale_px",
 		_grass_noise_shadow_scale_px)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"grass_noise_shadow_drift_px",
 		_grass_noise_shadow_drift)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"grass_noise_shadow_threshold",
 		float(grass_shadow.get("threshold", 0.40)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"grass_noise_shadow_softness",
 		float(grass_shadow.get("softness", 0.28)))
 	var snow_meta: Dictionary = surface_meta.get(material, {})
@@ -2631,19 +3823,24 @@ func _set_material_parameters(
 			0.82)) * _weather_profile_value(
 				_snow_ground_profile,
 				"surface_coverage_scale")
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_noise_texture",
 		SNOW_COVER_TEXTURE)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_enabled",
 		0.0 if snow_layer_kind == "none" else 1.0)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_amount",
 		_snow_cover_amount)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_full_coverage",
 		1.0 if uses_ground_profile and profile_full_coverage else 0.0)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_threshold",
 		float(WorldWeather.config.get(
 			"snow_cover_threshold",
@@ -2651,69 +3848,83 @@ func _set_material_parameters(
 				_snow_ground_profile,
 				"threshold_offset",
 				0.0))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_softness",
 		float(WorldWeather.config.get(
 			"snow_cover_softness",
 			0.006)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_scale_px",
 		float(WorldWeather.config.get(
 			"snow_cover_scale_px",
 			1800.0)) * _weather_profile_value(
 				_snow_ground_profile,
 				"cover_scale_factor"))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_offset_px",
 		_snow_cover_layout_offset)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_pixel_size_px",
 		float(WorldWeather.config.get(
 			"snow_cover_pixel_size_px",
 			4.0)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_y_compression",
 		float(WorldWeather.config.get(
 			"snow_cover_y_compression",
 			1.414214)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_cover_color",
 		Color.from_string(
 			str(WorldWeather.config.get(
 				"snow_cover_color",
 				"#dbe9f1")),
 			Color("#dbe9f1")))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_surface_scale",
 		snow_surface_scale)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_surface_top_gate_strength",
 		float(snow_meta.get(
 			"snow_surface_top_gate_strength",
 			0.0)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_surface_local_uv_mix",
 		float(snow_meta.get(
 			"snow_surface_local_uv_mix",
 			0.0)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_surface_uv_size_px",
 		float(snow_meta.get(
 			"snow_surface_uv_size_px",
 			1024.0)))
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_surface_object_coverage",
 		profile_stone_coverage if is_stone_snow else -1.0)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_normal_shading_strength",
 		profile_normal_shading if uses_ground_profile else 0.0)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_wall_hard_mask",
 		1.0 if is_wall_snow else 0.0)
-	material.set_shader_parameter(
+	_set_cached_shader_parameter(
+		material,
 		"snow_wall_up_threshold",
 		profile_wall_threshold)
-	material.set_shader_parameter("debug_mode", debug_mode)
+	_set_cached_shader_parameter(material, "debug_mode", debug_mode)
 
 
 func _set_local_light_arrays(
@@ -2777,39 +3988,60 @@ func _set_local_light_arrays(
 			window_cutoff_fades.append(1.0)
 			window_flags.append(0.0)
 			window_owner_tokens.append(0.0)
+	var packed_positions := PackedVector4Array(positions)
+	var packed_colors := PackedVector4Array(colors)
+	var packed_falloff := PackedFloat32Array(falloff_powers)
+	var packed_ellipse := PackedFloat32Array(ground_ellipse_aspects)
+	var packed_curves := PackedFloat32Array(attenuation_curves)
+	var packed_cutoff_ys := PackedFloat32Array(window_cutoff_ys)
+	var packed_cutoff_fades := PackedFloat32Array(window_cutoff_fades)
+	var packed_flags := PackedFloat32Array(window_flags)
+	var packed_owner_tokens := PackedFloat32Array(window_owner_tokens)
+	var signature := [
+		mini(lights.size(), MAX_LOCAL_LIGHTS),
+		clampi(shadow_count, 0, MAX_SHADOW_LIGHTS),
+		packed_positions,
+		packed_colors,
+		packed_falloff,
+		packed_ellipse,
+		packed_curves,
+		packed_cutoff_ys,
+		packed_cutoff_fades,
+		packed_flags,
+		packed_owner_tokens,
+	]
+	if _local_light_array_cache.get(material, []) == signature:
+		return
 	material.set_shader_parameter(
 		"local_light_count",
-		mini(lights.size(), MAX_LOCAL_LIGHTS))
+		signature[0])
 	material.set_shader_parameter(
 		"shadowed_light_count",
-		clampi(shadow_count, 0, MAX_SHADOW_LIGHTS))
-	material.set_shader_parameter(
-		"local_light_positions",
-		PackedVector4Array(positions))
-	material.set_shader_parameter(
-		"local_light_colors",
-		PackedVector4Array(colors))
+		signature[1])
+	material.set_shader_parameter("local_light_positions", packed_positions)
+	material.set_shader_parameter("local_light_colors", packed_colors)
 	material.set_shader_parameter(
 		"local_light_falloff_powers",
-		PackedFloat32Array(falloff_powers))
+		packed_falloff)
 	material.set_shader_parameter(
 		"local_light_ground_ellipse_aspects",
-		PackedFloat32Array(ground_ellipse_aspects))
+		packed_ellipse)
 	material.set_shader_parameter(
 		"local_light_attenuation_curves",
-		PackedFloat32Array(attenuation_curves))
+		packed_curves)
 	material.set_shader_parameter(
 		"local_light_window_cutoff_ys",
-		PackedFloat32Array(window_cutoff_ys))
+		packed_cutoff_ys)
 	material.set_shader_parameter(
 		"local_light_window_cutoff_fades",
-		PackedFloat32Array(window_cutoff_fades))
+		packed_cutoff_fades)
 	material.set_shader_parameter(
 		"local_light_window_flags",
-		PackedFloat32Array(window_flags))
+		packed_flags)
 	material.set_shader_parameter(
 		"local_light_window_owner_tokens",
-		PackedFloat32Array(window_owner_tokens))
+		packed_owner_tokens)
+	_local_light_array_cache[material] = signature
 
 
 func _update_fog(
@@ -3912,6 +5144,30 @@ func _rain_local_light_sample(
 			light_color.b * strength,
 			0.0)
 		strongest = maxf(strongest, strength)
+	var static_lamp := _nearest_spatial_lamp(world_position)
+	if not static_lamp.is_empty():
+		var lamp_position: Vector2 = static_lamp["position"]
+		var delta := world_position - lamp_position
+		delta.y *= float(static_lamp.get("ground_ellipse_aspect", 1.0))
+		var distance := delta.length()
+		var light_range := maxf(
+			float(static_lamp.get("attenuation_range", 128.0)),
+			1.0)
+		var radial := pow(
+			clampf(1.0 - distance / light_range, 0.0, 1.0),
+			maxf(float(static_lamp.get("attenuation_power", 4.0)), 0.1))
+		var strength := clampf(
+			float(static_lamp.get("lamp_energy", 0.0))
+				* radial * 0.42,
+			0.0,
+			1.0)
+		var light_color: Color = static_lamp.get("color", Color.WHITE)
+		total += Color(
+			light_color.r * strength,
+			light_color.g * strength,
+			light_color.b * strength,
+			0.0)
+		strongest = maxf(strongest, strength)
 	return {
 		"color": Color(
 			clampf(total.r, 0.0, 1.0),
@@ -4154,6 +5410,9 @@ func _set_buildable_water_parameters(material: ShaderMaterial) -> void:
 		"buildable_water_static_ice_size_px",
 		Vector2(WATER_STATIC_ICE_TEXTURE.get_size()))
 	material.set_shader_parameter(
+		"buildable_water_static_ice_y_compression",
+		World.TEXTURE_Y_COMPRESSION)
+	material.set_shader_parameter(
 		"buildable_water_surface_only",
 		1.0 if is_surface_only else 0.0)
 	material.set_shader_parameter(
@@ -4208,7 +5467,8 @@ func _shadow_state_key(
 		sun_screen: Vector3,
 		lamp_state: Dictionary,
 		player_foot: Vector2) -> String:
-	var camera_position := camera.global_position if camera != null \
+	var camera_position := camera.get_screen_center_position() \
+		if camera != null \
 		else Vector2.ZERO
 	var zoom := camera.zoom if camera != null else Vector2.ONE
 	var light_signature: Array[String] = []
@@ -4232,9 +5492,459 @@ func _shadow_state_key(
 	]
 
 
-func _sync_actor_proxies() -> String:
+func _sync_actor_2d_lamp_shadows(delta: float = 1.0 / 60.0) -> void:
 	var seen: Dictionary = {}
+	var viewport_rect := _lamp_viewport_world_rect()
+	var lamp_limit := _actor_analytic_lamp_limit()
+	for actor_value in get_tree().get_nodes_in_group("customers"):
+		var actor := actor_value as Node2D
+		if actor == null or not is_instance_valid(actor) \
+				or not actor.is_visible_in_tree() \
+				or actor.get("_inside_building") != null:
+			continue
+		var sprite := actor.get_node_or_null("Sprite") as Sprite2D
+		if sprite == null or not sprite.is_visible_in_tree():
+			continue
+		var foot := sprite.to_global(Vector2(
+			0.0,
+			sprite.get_rect().end.y))
+		if not viewport_rect.has_point(foot):
+			continue
+		seen[actor] = true
+		_update_actor_2d_lamp_shadow(
+			actor,
+			sprite,
+			foot,
+			lamp_limit,
+			delta)
+	var player := world.get("player_avatar") as Node2D
+	if player != null and is_instance_valid(player) \
+			and player.is_visible_in_tree() \
+			and not bool(player.get("inside_reception")):
+		var player_sprite := player.get_node_or_null("Sprite") as Sprite2D
+		if player_sprite != null and player_sprite.is_visible_in_tree():
+			var player_foot := player_sprite.to_global(Vector2(
+				0.0,
+				player_sprite.get_rect().end.y))
+			if viewport_rect.has_point(player_foot):
+				seen[player] = true
+				_update_actor_2d_lamp_shadow(
+					player,
+					player_sprite,
+					player_foot,
+					lamp_limit,
+					delta)
+	for actor_value in analytic_actor_lamp_shadows.keys():
+		if not is_instance_valid(actor_value):
+			_remove_actor_2d_lamp_shadows(actor_value)
+			continue
+		var actor := actor_value as Node2D
+		if actor != null and seen.has(actor):
+			continue
+		_remove_actor_2d_lamp_shadows(actor_value)
+
+
+func _actor_analytic_lamp_limit() -> int:
+	if camera == null:
+		return ACTOR_LAMP_SHADOW_MAX_LIGHTS
+	var zoom := camera.zoom.y
+	if zoom < 0.8:
+		return 1
+	if zoom < 1.2:
+		return 2
+	if zoom < 1.8:
+		return 3
+	return ACTOR_LAMP_SHADOW_MAX_LIGHTS
+
+
+func _nearest_spatial_lamps(
+		world_position: Vector2,
+		max_count: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if _lamp_spatial_candidates.is_empty() or max_count <= 0:
+		return result
+	var cell := Vector2i(
+		floori(world_position.x / LAMP_SPATIAL_CELL_PX),
+		floori(world_position.y / LAMP_SPATIAL_CELL_PX))
+	for y in range(cell.y - 1, cell.y + 2):
+		for x in range(cell.x - 1, cell.x + 2):
+			var lights: Array = _lamp_spatial_candidates.get(
+				Vector2i(x, y),
+				[])
+			for light_value in lights:
+				var light := light_value as Dictionary
+				var delta: Vector2 = world_position - light["position"]
+				delta.y *= float(light.get("ground_ellipse_aspect", 1.0))
+				var distance := delta.length()
+				var radius := maxf(
+					float(light.get("attenuation_range", 128.0)),
+					1.0)
+				if distance >= radius:
+					continue
+				var radial := pow(
+					clampf(1.0 - distance / radius, 0.0, 1.0),
+					maxf(float(light.get("attenuation_power", 4.0)), 0.1))
+				var energy := float(light.get("lamp_energy", 0.0))
+				if energy <= 0.001:
+					continue
+				result.append({
+					"light": light,
+					"score": energy * radial,
+					"distance": distance,
+					"radius": radius,
+					"radial": radial,
+				})
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["score"]) > float(b["score"]))
+	if result.size() > max_count:
+		return result.slice(0, max_count)
+	return result
+
+
+func _update_actor_2d_lamp_shadow(
+		actor: Node2D,
+		sprite: Sprite2D,
+		foot: Vector2,
+		lamp_limit: int,
+		delta: float = 1.0 / 60.0) -> void:
+	var nodes: Array = analytic_actor_lamp_shadows.get(actor, [])
+	while nodes.size() < ACTOR_SHADOW_SLOT_CAPACITY:
+		var shadow := Sprite2D.new()
+		shadow.name = "LampEllipseShadow_%d" % nodes.size()
+		# Keep the sprite origin at the actor's foot. The fixed ellipse
+		# texture is offset so that its bottom edge sits on that origin, which
+		# makes rotation and lengthening pivot from the foot instead of the
+		# middle of the body.
+		shadow.centered = false
+		shadow.offset = Vector2.ZERO
+		shadow.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		shadow.z_as_relative = true
+		shadow.z_index = 0
+		shadow.show_behind_parent = true
+		shadow.modulate = Color(1.0, 1.0, 1.0, 0.0)
+		shadow.set_meta("lamp_light_id", 0)
+		shadow.set_meta("lamp_light_entry", {})
+		shadow.set_meta("pending_light_id", 0)
+		shadow.set_meta("pending_light_entry", {})
+		actor.add_child(shadow)
+		nodes.append(shadow)
+	analytic_actor_lamp_shadows[actor] = nodes
+	var nearest := _nearest_spatial_lamps(foot, lamp_limit)
+	var desired_entries: Array[Dictionary] = []
+	var desired_by_id: Dictionary = {}
+	for nearest_entry in nearest:
+		var nearest_light: Dictionary = nearest_entry["light"]
+		var light_id := _actor_shadow_light_id(nearest_light)
+		if light_id == 0 or desired_by_id.has(light_id):
+			continue
+		var desired_entry := _actor_shadow_entry_for_light(
+			nearest_light,
+			foot)
+		desired_entry["light_id"] = light_id
+		desired_entries.append(desired_entry)
+		desired_by_id[light_id] = desired_entry
+
+	var assigned: Dictionary = {}
+	for shadow_value in nodes:
+		var shadow := shadow_value as Sprite2D
+		if shadow == null:
+			continue
+		var current_id := int(shadow.get_meta("lamp_light_id", 0))
+		if current_id == 0 or not desired_by_id.has(current_id) \
+				or assigned.has(current_id):
+			continue
+		assigned[current_id] = true
+		shadow.set_meta("lamp_light_entry", desired_by_id[current_id])
+		shadow.set_meta("pending_light_id", 0)
+		shadow.set_meta("pending_light_entry", {})
+
+	var reserved_pending: Dictionary = {}
+	for shadow_value in nodes:
+		var shadow := shadow_value as Sprite2D
+		if shadow == null:
+			continue
+		var current_id := int(shadow.get_meta("lamp_light_id", 0))
+		if assigned.has(current_id):
+			continue
+		var pending_id := int(shadow.get_meta("pending_light_id", 0))
+		if pending_id == 0:
+			continue
+		if not desired_by_id.has(pending_id) \
+				or assigned.has(pending_id) \
+				or reserved_pending.has(pending_id):
+			shadow.set_meta("pending_light_id", 0)
+			shadow.set_meta("pending_light_entry", {})
+			continue
+		shadow.set_meta(
+			"pending_light_entry",
+			desired_by_id[pending_id])
+		reserved_pending[pending_id] = true
+
+	for desired_entry in desired_entries:
+		var desired_id := int(desired_entry["light_id"])
+		if assigned.has(desired_id) or reserved_pending.has(desired_id):
+			continue
+		var candidate: Sprite2D = null
+		for shadow_value in nodes:
+			var shadow := shadow_value as Sprite2D
+			if shadow == null:
+				continue
+			var current_id := int(shadow.get_meta("lamp_light_id", 0))
+			if assigned.has(current_id):
+				continue
+			if int(shadow.get_meta("pending_light_id", 0)) != 0:
+				continue
+			if current_id == 0:
+				candidate = shadow
+				break
+			if candidate == null:
+				candidate = shadow
+		if candidate == null:
+			continue
+		candidate.set_meta("pending_light_id", desired_id)
+		candidate.set_meta("pending_light_entry", desired_entry)
+		reserved_pending[desired_id] = true
+
+	var visual_size := sprite.get_rect().size * sprite.scale.abs()
+	var texture := actor_shadow_texture
+	var texture_size := texture.get_size()
+	var local_foot := foot - actor.global_position
+	var count_scale := 1.0 / maxf(
+		1.0,
+		1.0 + float(maxi(desired_entries.size() - 1, 0)) * 0.18)
+	var frame_delta := clampf(delta, 0.0, 0.1)
+	var fade_in_step := frame_delta / ACTOR_SHADOW_FADE_IN_SECONDS
+	var fade_out_step := frame_delta / ACTOR_SHADOW_FADE_OUT_SECONDS
+	for index in range(nodes.size()):
+		var shadow := nodes[index] as Sprite2D
+		if shadow == null:
+			continue
+		shadow.texture = texture
+		shadow.offset = Vector2(-texture_size.x * 0.5, -texture_size.y)
+		shadow.position = local_foot
+		var current_alpha := shadow.modulate.a
+		var current_id := int(shadow.get_meta("lamp_light_id", 0))
+		var current_entry: Dictionary = shadow.get_meta(
+			"lamp_light_entry",
+			{})
+		var is_active := current_id != 0 \
+			and assigned.has(current_id) \
+			and desired_by_id.has(current_id)
+		if current_id != 0 and not current_entry.is_empty():
+			if is_active:
+				current_entry = desired_by_id[current_id]
+			else:
+				var current_light: Dictionary = current_entry.get(
+					"light",
+					{})
+				if not current_light.is_empty():
+					current_entry = _actor_shadow_entry_for_light(
+						current_light,
+						foot)
+			shadow.set_meta("lamp_light_entry", current_entry)
+			_update_actor_shadow_geometry(
+				shadow,
+				current_entry,
+				foot,
+				visual_size,
+				texture_size,
+				frame_delta,
+				false)
+			var target_alpha := _actor_shadow_target_alpha(
+				current_entry,
+				count_scale) if is_active else 0.0
+			var step := fade_in_step if target_alpha > current_alpha \
+				else fade_out_step
+			current_alpha = move_toward(
+				current_alpha,
+				target_alpha,
+				step)
+			if not is_active \
+					and current_alpha <= ACTOR_SHADOW_ALPHA_EPSILON:
+				current_alpha = 0.0
+				current_id = 0
+				current_entry = {}
+				shadow.set_meta("lamp_light_id", 0)
+				shadow.set_meta("lamp_light_entry", {})
+		if current_id == 0:
+			var pending_id := int(shadow.get_meta(
+				"pending_light_id",
+				0))
+			var pending_entry: Dictionary = shadow.get_meta(
+				"pending_light_entry",
+				{})
+			if pending_id != 0 and not pending_entry.is_empty():
+				current_id = pending_id
+				current_entry = pending_entry
+				shadow.set_meta("lamp_light_id", current_id)
+				shadow.set_meta("lamp_light_entry", current_entry)
+				shadow.set_meta("pending_light_id", 0)
+				shadow.set_meta("pending_light_entry", {})
+				_update_actor_shadow_geometry(
+					shadow,
+					current_entry,
+					foot,
+					visual_size,
+					texture_size,
+					frame_delta,
+					true)
+				var target_alpha := _actor_shadow_target_alpha(
+					current_entry,
+					count_scale)
+				current_alpha = move_toward(
+					0.0,
+					target_alpha,
+					fade_in_step)
+		shadow.modulate = Color(
+			1.0,
+			1.0,
+			1.0,
+			current_alpha)
+		shadow.visible = current_id != 0 \
+			and current_alpha > ACTOR_SHADOW_ALPHA_EPSILON
+
+
+func _actor_shadow_light_id(light: Dictionary) -> int:
+	var owner_value: Variant = light.get("building", null)
+	if owner_value is Object and is_instance_valid(owner_value):
+		return (owner_value as Object).get_instance_id()
+	return 0
+
+
+func _actor_shadow_entry_for_light(
+		light: Dictionary,
+		foot: Vector2) -> Dictionary:
+	var light_position: Vector2 = light.get("position", foot)
+	var delta := foot - light_position
+	delta.y *= float(light.get("ground_ellipse_aspect", 1.0))
+	var distance := delta.length()
+	var radius := maxf(
+		float(light.get("attenuation_range", 128.0)),
+		1.0)
+	var radial := pow(
+		clampf(1.0 - distance / radius, 0.0, 1.0),
+		maxf(float(light.get("attenuation_power", 4.0)), 0.1))
+	return {
+		"light": light,
+		"distance": distance,
+		"radius": radius,
+		"radial": radial,
+	}
+
+
+func _actor_shadow_target_alpha(
+		entry: Dictionary,
+		count_scale: float) -> float:
+	var light: Dictionary = entry.get("light", {})
+	var distance := float(entry.get("distance", 0.0))
+	var radius := maxf(float(entry.get("radius", 1.0)), 1.0)
+	var radial := float(entry.get("radial", 0.0))
+	var edge_fade := 1.0 - smoothstep(
+		radius * 0.78,
+		radius,
+		distance)
+	return clampf(
+		(0.30 + radial * 0.46)
+			* float(light.get("lamp_energy", 0.0))
+			* edge_fade
+			* count_scale
+			* _actor_shadow_depth_scale,
+		0.0,
+		_actor_shadow_alpha_cap)
+
+
+func _actor_shadow_daylight_for_state(
+		state: Dictionary) -> float:
+	var sky_color: Color = state.get("sky_color", Color.BLACK)
+	var bounce_color: Color = state.get("bounce_color", Color.BLACK)
+	var ambient_light := sky_color.get_luminance() \
+		* maxf(float(state.get("sky_energy", 0.0)), 0.0) \
+		+ bounce_color.get_luminance() \
+		* maxf(float(state.get("bounce_energy", 0.0)), 0.0) \
+		* ACTOR_SHADOW_BOUNCE_AMBIENT_WEIGHT
+	return smoothstep(
+		ACTOR_SHADOW_AMBIENT_NIGHT_THRESHOLD,
+		ACTOR_SHADOW_AMBIENT_DAY_THRESHOLD,
+		ambient_light)
+
+
+func _actor_shadow_depth_scale_for_state(
+		state: Dictionary) -> float:
+	return lerpf(
+		ACTOR_SHADOW_NIGHT_DEPTH_SCALE,
+		ACTOR_SHADOW_DAY_DEPTH_SCALE,
+		_actor_shadow_daylight_for_state(state))
+
+
+func _actor_shadow_alpha_cap_for_state(
+		state: Dictionary) -> float:
+	return lerpf(
+		ACTOR_SHADOW_NIGHT_ALPHA_CAP,
+		ACTOR_SHADOW_DAY_ALPHA_CAP,
+		_actor_shadow_daylight_for_state(state))
+
+
+func _update_actor_shadow_geometry(
+		shadow: Sprite2D,
+		entry: Dictionary,
+		world_foot: Vector2,
+		visual_size: Vector2,
+		texture_size: Vector2,
+		delta: float,
+		snap: bool) -> void:
+	var light: Dictionary = entry.get("light", {})
+	var light_position: Vector2 = light.get("position", world_foot)
+	var raw_direction := world_foot - light_position
+	var direction := raw_direction.normalized() \
+		if raw_direction.length_squared() > 0.0001 else Vector2.DOWN
+	var distance := float(entry.get("distance", 0.0))
+	var radius := maxf(float(entry.get("radius", 1.0)), 1.0)
+	var lamp_height := maxf(float(light.get("height", 44.0)), 24.0)
+	var actor_height := maxf(visual_size.y, 24.0)
+	var shadow_length := clampf(
+		actor_height * (
+			0.42
+				+ clampf(distance / lamp_height, 0.0, 1.8) * 0.34),
+		actor_height * 0.36,
+		actor_height * 1.18)
+	var shadow_width := clampf(
+		maxf(visual_size.x * 0.52, 9.0)
+			* (1.0 + smoothstep(0.0, radius, distance) * 0.18),
+		8.0,
+		maxf(visual_size.x, 12.0))
+	var target_rotation := atan2(direction.x, -direction.y)
+	var target_scale := Vector2(
+		shadow_width / maxf(texture_size.x, 1.0),
+		shadow_length / maxf(texture_size.y, 1.0))
+	if snap:
+		shadow.rotation = target_rotation
+		shadow.scale = target_scale
+		return
+	var weight := clampf(1.0 - exp(-20.0 * delta), 0.0, 1.0)
+	shadow.rotation = lerp_angle(
+		shadow.rotation,
+		target_rotation,
+		weight)
+	shadow.scale = shadow.scale.lerp(target_scale, weight)
+
+
+func _remove_actor_2d_lamp_shadows(actor_value: Variant) -> void:
+	for shadow_value in analytic_actor_lamp_shadows.get(actor_value, []):
+		if not is_instance_valid(shadow_value):
+			continue
+		var shadow := shadow_value as Sprite2D
+		if shadow != null:
+			shadow.queue_free()
+	analytic_actor_lamp_shadows.erase(actor_value)
+
+
+func _sync_actor_proxies() -> String:
+	var sun_seen: Dictionary = {}
+	var actor_entries: Array[Dictionary] = []
 	var signature_parts: Array[String] = []
+	var viewport_rect := _lamp_viewport_world_rect()
+	if camera != null:
+		viewport_rect = viewport_rect.grow(World.CELL)
 	for actor in get_tree().get_nodes_in_group("customers"):
 		if actor == null or not is_instance_valid(actor):
 			continue
@@ -4244,20 +5954,89 @@ func _sync_actor_proxies() -> String:
 		var sprite := node.get_node_or_null("Sprite") as Sprite2D
 		if sprite == null:
 			continue
+		if node.get("_inside_building") != null:
+			if sprite.material == actor_world_light_material:
+				sprite.material = null
+			continue
 		var foot := sprite.to_global(Vector2(0.0, sprite.get_rect().end.y))
-		seen[node] = true
+		if not viewport_rect.has_point(foot):
+			continue
+		if sprite.material == null:
+			sprite.material = actor_world_light_material
+		actor_entries.append({
+			"actor": node,
+			"sprite": sprite,
+			"foot": foot,
+			"camera_distance": (
+				camera.global_position.distance_to(foot)
+				if camera != null else 0.0),
+		})
+
+	var sun_budget := _actor_sun_proxy_budget()
+	if actor_entries.size() > sun_budget:
+		actor_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return float(a["camera_distance"]) < float(b["camera_distance"]))
+	for index in range(actor_entries.size()):
+		if index >= sun_budget:
+			break
+		var entry: Dictionary = actor_entries[index]
+		var node := entry["actor"] as Node2D
+		var foot: Vector2 = entry["foot"]
 		rig.add_actor_proxy(node, foot, 7.5, 52.0)
 		rig.set_actor_foot(node, foot)
+		sun_seen[node] = true
 		signature_parts.append("%s:%s:%s" % [
 			str(node.get_instance_id()),
 			snappedf(foot.x, 1.0),
 			snappedf(foot.y, 1.0),
 		])
 	for actor_id in rig.actor_proxies.keys():
-		if not seen.has(actor_id):
+		if not sun_seen.has(actor_id):
 			rig.remove_actor_proxy(actor_id)
 	signature_parts.sort()
 	return ",".join(signature_parts)
+
+
+func _actor_sun_proxy_budget() -> int:
+	if camera == null:
+		return ACTOR_SUN_PROXY_MIN_BUDGET
+	var zoom := maxf(camera.zoom.y, 0.001)
+	return clampi(
+		roundi(float(ACTOR_SUN_PROXY_NOMINAL_BUDGET) / zoom),
+		ACTOR_SUN_PROXY_MIN_BUDGET,
+		ACTOR_SUN_PROXY_MAX_BUDGET)
+
+
+func _nearest_spatial_lamp(world_position: Vector2) -> Dictionary:
+	if _lamp_spatial_candidates.is_empty():
+		return {}
+	var cell := Vector2i(
+		floori(world_position.x / LAMP_SPATIAL_CELL_PX),
+		floori(world_position.y / LAMP_SPATIAL_CELL_PX))
+	var best: Dictionary = {}
+	var best_score := 0.0
+	for y in range(cell.y - 1, cell.y + 2):
+		for x in range(cell.x - 1, cell.x + 2):
+			var lights: Array = _lamp_spatial_candidates.get(
+				Vector2i(x, y),
+				[])
+			for light_value in lights:
+				var light := light_value as Dictionary
+				var delta: Vector2 = world_position - light["position"]
+				delta.y *= float(light.get("ground_ellipse_aspect", 1.0))
+				var distance := delta.length()
+				var radius := minf(
+					float(light.get("attenuation_range", 128.0)),
+					LAMP_SPATIAL_QUERY_RADIUS_PX)
+				if distance >= radius:
+					continue
+				var radial := 1.0 - distance / maxf(radius, 1.0)
+				var score := float(light.get("lamp_energy", 0.0)) \
+					* radial * radial
+				if score > best_score:
+					best_score = score
+					best = light
+	return best
 
 
 func _add_building_proxies(building: Building) -> void:
@@ -4285,7 +6064,7 @@ func _add_building_proxies(building: Building) -> void:
 		proxy_path,
 		center,
 		height_scale,
-		not is_street_lamp,
+		true,
 		not is_street_lamp,
 		1,
 		lamp_layer,
@@ -4364,7 +6143,7 @@ func _rebuild_proxies() -> void:
 			proxy_path,
 			center,
 			height_scale,
-			not is_street_lamp,
+			true,
 			not is_street_lamp,
 			1,
 			int(street_lamp_occlusion_layers.get(building, 1)),
@@ -4427,6 +6206,11 @@ func _on_building_placed(building: Building) -> void:
 	_setup_building(building)
 	_configure_rain_reflection_building(building)
 	_add_building_proxies(building)
+	if str(building.data.get("lighting_kind", "")) == "street_lamp":
+		if not _street_lamps.has(building):
+			_street_lamps.append(building)
+	_invalidate_lamp_shadow_caches_near(
+		building.global_position + Vector2(building.footprint) * 16.0)
 
 
 func _on_building_removed(building: Building) -> void:
@@ -4434,8 +6218,13 @@ func _on_building_removed(building: Building) -> void:
 		return
 	zone_shadow_history.clear()
 	global_shadow_history.clear()
+	var removed_center := building.global_position \
+		+ Vector2(building.footprint) * 16.0
+	_street_lamps.erase(building)
 	_remove_building_proxies(building)
+	_remove_lamp_cached_resources(building)
 	_detach_building_lighting(building)
+	_invalidate_lamp_shadow_caches_near(removed_center)
 
 
 func _on_buildings_batch_started() -> void:
@@ -4454,8 +6243,24 @@ func _on_buildings_batch_finished() -> void:
 			continue
 		_setup_building(building)
 		_configure_rain_reflection_building(building)
+	_refresh_street_lamps()
 	_rebuild_proxies()
+	lamp_shadow_cache.clear()
+	_lamp_cache_queue.clear()
+	_schedule_world_lamp_lightmap_rebuild()
 	last_shadow_key = ""
+
+
+func _refresh_street_lamps() -> void:
+	_street_lamps.clear()
+	if world == null:
+		return
+	for building_value in world.buildings:
+		var building := building_value as Building
+		if building == null or not is_instance_valid(building):
+			continue
+		if str(building.data.get("lighting_kind", "")) == "street_lamp":
+			_street_lamps.append(building)
 
 
 func _clear_all_building_lighting() -> void:
@@ -4468,6 +6273,19 @@ func _clear_all_building_lighting() -> void:
 	interior_materials.clear()
 	portal_entries.clear()
 	lamp_glows.clear()
+	for overlay_value in lamp_ground_overlays.values():
+		var overlay := overlay_value as Sprite2D
+		if overlay != null and is_instance_valid(overlay):
+			overlay.queue_free()
+	lamp_ground_overlays.clear()
+	lamp_shadow_cache.clear()
+	world_lamp_lightmap_sprites.clear()
+	_schedule_world_lamp_lightmap_rebuild()
+	_lamp_cache_queue.clear()
+	_lamp_realtime_alpha.clear()
+	_lamp_selected_realtime.clear()
+	_shader_parameter_cache.clear()
+	_local_light_array_cache.clear()
 	street_lamp_occlusion_layers.clear()
 	surface_meta.clear()
 	if rig != null:
@@ -4477,6 +6295,9 @@ func _clear_all_building_lighting() -> void:
 func _detach_building_lighting(building: Variant) -> void:
 	var materials: Array = building_materials.get(building, [])
 	for material in materials:
+		if material is ShaderMaterial:
+			_clear_shader_parameter_cache(material)
+			_local_light_array_cache.erase(material)
 		surface_materials.erase(material)
 		ground_materials.erase(material)
 		surface_meta.erase(material)
@@ -4484,6 +6305,7 @@ func _detach_building_lighting(building: Variant) -> void:
 	interior_materials.erase(building)
 	portal_entries.erase(building)
 	lamp_glows.erase(building)
+	_remove_lamp_cached_resources(building as Building)
 	for source in rain_reflection_entries.keys():
 		var entry: Dictionary = rain_reflection_entries[source]
 		if entry.get("pivot_owner") != building:
@@ -4501,6 +6323,8 @@ func _make_neutral_textures() -> void:
 	flat_black = _make_solid_texture(Color.BLACK)
 	radial_texture = _make_radial_texture(128)
 	window_texture = _make_window_texture(WINDOW_TEXTURE_SIZE)
+	actor_shadow_texture = _make_actor_shadow_texture(
+		ACTOR_SHADOW_TEXTURE_SIZE)
 
 
 func _make_solid_texture(color: Color) -> ImageTexture:
@@ -4519,6 +6343,26 @@ func _make_radial_texture(size: int) -> ImageTexture:
 				float(y) - center).length() / center
 			var alpha := pow(clampf(1.0 - distance, 0.0, 1.0), 2.4)
 			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha))
+	return ImageTexture.create_from_image(image)
+
+
+func _make_actor_shadow_texture(size: int) -> ImageTexture:
+	var image := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.0, 0.0, 0.0, 0.0))
+	# Full ellipse. With the bottom-center anchor its near tip touches the foot
+	# while the rest of the shape extends away from the lamp.
+	var center := (float(size) - 1.0) * 0.5
+	var radius := maxf(float(size) * 0.5, 1.0)
+	for y in range(size):
+		for x in range(size):
+			var normalized := Vector2(
+				(float(x) - center) / radius,
+				(float(y) - center) / radius)
+			var distance := normalized.length()
+			var alpha := 1.0 - smoothstep(0.78, 1.0, distance)
+			if alpha <= 0.001:
+				continue
+			image.set_pixel(x, y, Color(0.0, 0.0, 0.0, alpha))
 	return ImageTexture.create_from_image(image)
 
 

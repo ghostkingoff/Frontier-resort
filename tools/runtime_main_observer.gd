@@ -127,10 +127,6 @@ func _prepare() -> void:
 			if building != null and is_instance_valid(building) \
 					and building.label != null:
 				building.label.visible = false
-		var player_node: Node = world.get("player_avatar")
-		if player_node != null and is_instance_valid(player_node) \
-				and player_node.label != null:
-			player_node.label.visible = false
 	camera = get_viewport().get_camera_2d()
 	spring = get_parent().get_node_or_null("SpringWorldLighting")
 	var spring_lighting := spring as SpringWorldLighting

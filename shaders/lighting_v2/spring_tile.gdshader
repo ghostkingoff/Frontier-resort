@@ -4,6 +4,7 @@ render_mode unshaded;
 #include "res://shaders/lighting_v2/ground_projection.gdshaderinc"
 #include "res://shaders/lighting_v2/rain_ground.gdshaderinc"
 #include "res://shaders/lighting_v2/snow_cover.gdshaderinc"
+#include "res://shaders/lighting_v2/world_lamp_lighting.gdshaderinc"
 
 uniform sampler2D normal_texture : filter_linear, repeat_disable;
 uniform sampler2D specular_texture : filter_linear, repeat_disable;
@@ -11,10 +12,6 @@ uniform sampler2D occlusion_texture : filter_linear, repeat_disable;
 uniform sampler2D sun_shadow_texture : filter_linear, repeat_disable;
 uniform sampler2D detail_sun_shadow_texture : filter_linear, repeat_disable;
 uniform sampler2D player_sun_shadow_texture : filter_linear, repeat_disable;
-uniform sampler2D lamp_shadow_texture_0 : filter_linear, repeat_disable;
-uniform sampler2D lamp_shadow_texture_1 : filter_linear, repeat_disable;
-uniform sampler2D lamp_shadow_texture_2 : filter_linear, repeat_disable;
-uniform sampler2D lamp_shadow_texture_3 : filter_linear, repeat_disable;
 uniform sampler2D cloud_shadow_noise_texture : filter_linear, repeat_enable;
 uniform float cloud_shadow_direct_strength : hint_range(0.0, 1.0) = 0.0;
 uniform float cloud_shadow_ambient_strength : hint_range(0.0, 1.0) = 0.0;
@@ -43,6 +40,7 @@ uniform float buildable_water_overlay_mode : hint_range(0.0, 1.0) = 0.0;
 uniform float buildable_water_surface_only : hint_range(0.0, 1.0) = 0.0;
 uniform float buildable_water_static_ice : hint_range(0.0, 1.0) = 0.0;
 uniform vec2 buildable_water_static_ice_size_px = vec2(1536.0, 1086.0);
+uniform float buildable_water_static_ice_y_compression : hint_range(0.25, 1.0) = 0.70710678;
 uniform vec2 buildable_water_grid_size_cells = vec2(128.0, 80.0);
 uniform float buildable_water_cell_size_px = 32.0;
 uniform float buildable_water_enabled : hint_range(0.0, 1.0) = 0.0;
@@ -71,7 +69,6 @@ uniform float shadow_alpha : hint_range(0.0, 1.0) = 1.0;
 uniform float exposure : hint_range(0.1, 3.0) = 1.0;
 
 uniform int local_light_count = 0;
-uniform int shadowed_light_count = 0;
 uniform vec4 local_light_positions[32];
 uniform vec4 local_light_colors[32];
 uniform float local_light_falloff_powers[32];
@@ -522,10 +519,6 @@ void fragment() {
 	vec3 local_direct = vec3(0.0);
 	vec3 local_specular = vec3(0.0);
 	float lamp_visibility = 0.0;
-	vec4 lamp_page_0 = texture(lamp_shadow_texture_0, SCREEN_UV);
-	vec4 lamp_page_1 = texture(lamp_shadow_texture_1, SCREEN_UV);
-	vec4 lamp_page_2 = texture(lamp_shadow_texture_2, SCREEN_UV);
-	vec4 lamp_page_3 = texture(lamp_shadow_texture_3, SCREEN_UV);
 	for (int light_index = 0; light_index < 32; light_index++) {
 		if (light_index >= local_light_count) {
 			break;
@@ -558,34 +551,6 @@ void fragment() {
 		}
 
 		float light_visibility = 1.0;
-		if (light_index < shadowed_light_count) {
-			vec4 lamp_channels;
-			if (light_index < 3) {
-				lamp_channels = lamp_page_0;
-			} else if (light_index < 6) {
-				lamp_channels = lamp_page_1;
-			} else if (light_index < 9) {
-				lamp_channels = lamp_page_2;
-			} else {
-				lamp_channels = lamp_page_3;
-			}
-			int channel_index = light_index % 3;
-			if (channel_index == 0) {
-				light_visibility = lamp_channels.r;
-			} else if (channel_index == 1) {
-				light_visibility = lamp_channels.g;
-			} else {
-				light_visibility = lamp_channels.b;
-			}
-			light_visibility = smoothstep(
-				0.008,
-				0.20,
-				light_visibility);
-			light_visibility = mix(
-				1.0,
-				light_visibility,
-				lamp_shadow_strength);
-		}
 		float window_ground_gate = smoothstep(
 			local_light_window_cutoff_ys[light_index]
 				- local_light_window_cutoff_fades[light_index],
@@ -628,12 +593,14 @@ void fragment() {
 		- large_cloud_mode * cloud_occlusion * 0.65;
 	environmental_lit *= 1.0
 		- extreme_cloud_mode * (1.0 - extreme_opening) * 0.78;
+	vec3 world_lamp_light = world_lamp_light_at(v_world_position);
 	vec3 local_lit = base.rgb * local_direct + local_specular;
+	local_lit += base.rgb * world_lamp_light;
 	vec3 lit = environmental_lit + local_lit;
 	lit *= 1.0 - 0.22 * (1.0 - detail_sun_visibility)
 		* smoothstep(0.015, 0.22, sun_energy);
 	vec3 water_lighting = sky_ambient + bounce_ambient
-		+ sun_direct + local_direct;
+		+ sun_direct + local_direct + world_lamp_light;
 	float water_light_energy = dot(
 		water_lighting,
 		vec3(0.2126, 0.7152, 0.0722));
@@ -701,7 +668,7 @@ void fragment() {
 		* rain_ripple_strength * (0.045 + sky_energy * 0.065)
 		* water_alpha * water_brightness;
 	vec3 splash_lighting = sky_ambient + bounce_ambient
-		+ sun_direct + local_direct;
+		+ sun_direct + local_direct + world_lamp_light;
 	float splash_light_energy = dot(
 		splash_lighting,
 		vec3(0.2126, 0.7152, 0.0722));
@@ -753,13 +720,15 @@ void fragment() {
 	} else if (debug_mode == 6) {
 		COLOR = vec4(vec3(lamp_visibility), 1.0);
 	} else if (debug_mode == 7) {
-		COLOR = vec4(clamp(lamp_page_0.rgb * 4.0, 0.0, 1.0), 1.0);
+		COLOR = vec4(vec3(0.0), 1.0);
 	} else if (debug_mode == 8) {
-		COLOR = vec4(clamp(lamp_page_1.rgb * 4.0, 0.0, 1.0), 1.0);
+		COLOR = vec4(vec3(0.0), 1.0);
 	} else if (debug_mode == 9) {
-		COLOR = vec4(clamp(lamp_page_2.rgb * 4.0, 0.0, 1.0), 1.0);
+		COLOR = vec4(vec3(0.0), 1.0);
 	} else if (debug_mode == 10) {
-		COLOR = vec4(clamp(lamp_page_3.rgb * 4.0, 0.0, 1.0), 1.0);
+		COLOR = vec4(vec3(0.0), 1.0);
+	} else if (debug_mode == 11) {
+		COLOR = vec4(vec3(0.0), 1.0);
 	} else if (debug_mode == 12) {
 		COLOR = vec4(vec3(rain_puddle), 1.0);
 	} else if (debug_mode == 13) {
@@ -774,6 +743,9 @@ void fragment() {
 		if (buildable_water_static_ice > 0.5) {
 			vec2 ice_uv = v_world_position
 				/ max(buildable_water_static_ice_size_px, vec2(1.0));
+			ice_uv.y /= max(
+				buildable_water_static_ice_y_compression,
+				0.001);
 			vec3 ice_color = texture(
 				buildable_water_static_ice_texture,
 				ice_uv).rgb;

@@ -44,6 +44,13 @@ func current_profile() -> Dictionary:
 	var noon := _curve3(source.get("solar_noon_hours", []), t)
 	var sunset := _curve3(source.get("sunset_hours", []), t)
 	var phases := _parse_phases(source.get("phases", []))
+	var season_bounce_color := _color(source, "bounce_color", "#57C49A")
+	var season_bounce_energy := float(source.get("bounce_energy", 0.16))
+	for phase_value in phases:
+		var phase: Dictionary = phase_value
+		phase["bounce_color"] = season_bounce_color
+		if str(phase.get("id", "")) != "night":
+			phase["bounce_energy"] = season_bounce_energy
 	var night_phase := _phase_by_id(phases, "night")
 	var blue_phase := _phase_by_id(phases, "blue_hour")
 	var sunrise_phase := _phase_by_id(phases, "sunrise")
@@ -68,9 +75,10 @@ func current_profile() -> Dictionary:
 		"south_component": float(source.get("south_component", 0.2)),
 		"cloud_coverage": float(source.get("cloud_coverage", 0.6)),
 		"cloud_strength": float(source.get("cloud_strength", 0.55)),
+		"grade_saturation": float(source.get("grade_saturation", 1.0)),
 		"bounce_color": _color(
 			source, "bounce_color", "#57C49A"),
-		"bounce_energy": float(source.get("bounce_energy", 0.16)),
+		"bounce_energy": season_bounce_energy,
 		"phases": phases,
 		"phase_order": document.get("phase_order", []),
 		"phase_time_offset_hours": (
@@ -142,6 +150,7 @@ func sample_light_state(at_hour: float, profile: Dictionary) -> Dictionary:
 		"season_day": int(profile.get("season_day", 1)),
 		"cloud_coverage": float(profile.get("cloud_coverage", 0.0)),
 		"cloud_strength": float(profile.get("cloud_strength", 0.0)),
+		"grade_saturation": float(profile.get("grade_saturation", 1.0)),
 	}
 
 

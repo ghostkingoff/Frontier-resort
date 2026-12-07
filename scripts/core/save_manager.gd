@@ -13,6 +13,7 @@ const EXPLORE_OFFSET := 100     # 槽位 + 100 = 该槽的探索前存档
 # 开局模式：初始模式是正常玩法，完全测试模式铺满建筑 + 满员工 + 满物资，方便测系统
 const MODE_INITIAL := "initial"
 const MODE_FULL_TEST := "full_test"
+const MODE_BUILDING_STRESS := "building_stress"
 
 var active_slot := 1
 var pending_mode := ""          # "new" / "load"，由标题界面设置，进入游戏后执行

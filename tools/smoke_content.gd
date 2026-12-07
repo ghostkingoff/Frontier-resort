@@ -312,12 +312,14 @@ func run() -> void:
 		var kept: bool = avatar.global_position.distance_to(pos_out) < 0.5 and not avatar.inside_reception
 		hud.set_player_control(true)
 		avatar.detach_to(reception.global_position - Vector2(0, 32))
-		var behind_ok: bool = avatar.get_parent() == reception.roof_root.get_parent() \
-			and avatar.global_position.y < reception.roof_root.global_position.y \
+		var shared_sort_layer: bool = avatar.get_parent() == world.outdoor_sort \
+			and reception.roof_sort_proxy.get_parent() == world.outdoor_sort
+		var behind_ok: bool = shared_sort_layer \
+			and avatar.global_position.y < reception.roof_sort_proxy.global_position.y \
 			and avatar.z_index == reception.roof_root.z_index
 		avatar.detach_to(reception.global_position + Vector2(0, reception.footprint.y * 32 + 32))
-		var front_ok: bool = avatar.get_parent() == reception.roof_root.get_parent() \
-			and avatar.global_position.y > reception.roof_root.global_position.y \
+		var front_ok: bool = shared_sort_layer \
+			and avatar.global_position.y > reception.roof_sort_proxy.global_position.y \
 			and avatar.z_index == reception.roof_root.z_index
 		hud.set_player_control(false)
 		hud.reset_player_if_idle()
@@ -644,6 +646,16 @@ func run() -> void:
 		vpanel.focus_customer(probe_a)
 		var cam_view: Node = world.get_parent().get_node_or_null("Camera")
 		var follow_ok: bool = cam_view != null and cam_view.follow_target == probe_a
+		var label_inside_ok := false
+		var label_outside_hidden_ok := false
+		if cam_view != null:
+			var screen_center: Vector2 = cam_view.get_screen_center_position()
+			probe_a.global_position = screen_center
+			probe_b.global_position = screen_center + Vector2(100000.0, 0.0)
+			probe_a.refresh_visitor_name_visibility()
+			probe_b.refresh_visitor_name_visibility()
+			label_inside_ok = probe_a.name_label.visible
+			label_outside_hidden_ok = not probe_b.name_label.visible
 		var hl_ok: bool = vpanel.highlighted() == probe_a
 		var det: Dictionary = vpanel.details()
 		var state_text := str(det.get("state", ""))
@@ -662,15 +674,20 @@ func run() -> void:
 		var button_exit_ok: bool = not vpanel.is_focused() and vpanel.is_open()
 		hud._toggle_visitor_panel()
 		var closed_ok: bool = not vpanel.is_open()
+		probe_a.refresh_visitor_name_visibility()
+		probe_b.refresh_visitor_name_visibility()
+		var labels_closed_ok: bool = not probe_a.name_label.visible \
+			and not probe_b.name_label.visible
 		var released_ok: bool = cam_view == null or cam_view.follow_target == null
 		var cleared_ok: bool = vpanel.highlighted() == null
 		probe_a.queue_free()
 		probe_b.queue_free()
 		probe_star.queue_free()
-		checks.append("游客面板：开启 %s ｜ 分栏（普通含新客 %s ｜ 明星栏有明星且不串栏 %s）｜ 头像 %d/%d ｜ 对焦 %s ｜ 橙色高亮 %s ｜ 状态/心情/消费 %s（%s）｜ 伙伴「面板乙」%s ｜ 再点名字退出对焦 %s（相机留在原地 %s）｜ 顶栏按钮退出对焦 %s 再点关闭 %s ｜ 关闭后解除跟随 %s、清高亮 %s" % [
+		checks.append("游客面板：开启 %s ｜ 分栏（普通含新客 %s ｜ 明星栏有明星且不串栏 %s）｜ 头像 %d/%d ｜ 对焦 %s ｜ 名称仅视口内显示 %s／视口外隐藏 %s，关闭后隐藏 %s ｜ 橙色高亮 %s ｜ 状态/心情/消费 %s（%s）｜ 伙伴「面板乙」%s ｜ 再点名字退出对焦 %s（相机留在原地 %s）｜ 顶栏按钮退出对焦 %s 再点关闭 %s ｜ 关闭后解除跟随 %s、清高亮 %s" % [
 			str(opened_ok and closed_ok), str(split_normal_ok), str(split_special_ok),
 			int(vpanel.portrait_ready_count()), int(vpanel.listed_count()),
-			str(follow_ok), str(hl_ok), str(detail_ok), state_text, str(partner_ok),
+			str(follow_ok), str(label_inside_ok), str(label_outside_hidden_ok),
+			str(labels_closed_ok), str(hl_ok), str(detail_ok), state_text, str(partner_ok),
 			str(again_ok), str(stay_ok), str(button_exit_ok), str(closed_ok),
 			str(released_ok), str(cleared_ok)])
 

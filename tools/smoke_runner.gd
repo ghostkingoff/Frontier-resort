@@ -123,9 +123,20 @@ func _run_ui_exclusivity_checks() -> void:
 	hud._toggle_build_panel()
 	bs.select("food_diner")
 	var build_started: bool = hud.build_panel.visible and str(bs.selected_id) == "food_diner"
+	var building_labels_on := 0
+	for building_value in world.buildings:
+		var building := building_value as Building
+		if building != null and building.label != null \
+				and bool(building.data.get("show_label", true)) \
+				and building.label.visible:
+			building_labels_on += 1
+	var build_labels_ok: bool = world.building_labels_visible \
+		and building_labels_on > 0
 	hud._toggle_visitor_panel()
 	var visitor_switch_ok: bool = hud.visitor_panel.is_open() and not hud.build_panel.visible \
 		and str(bs.selected_id) == "" and not bs.is_painting() and not bs.is_demolishing()
+	var visitor_labels_ok: bool = world.visitor_labels_visible \
+		and not world.building_labels_visible
 	var visitor_highlight_ok: bool = hud.visitors_button.button_pressed \
 		and not hud.build_button.button_pressed
 
@@ -144,6 +155,7 @@ func _run_ui_exclusivity_checks() -> void:
 		and not hud.stats_button.button_pressed
 	hud._toggle_build_panel()
 	var build_close_ok: bool = not hud.build_panel.visible and str(bs.selected_id) == ""
+	var building_labels_hidden_ok: bool = not world.building_labels_visible
 
 	var build_target: Building = world.buildings[0]
 	hud._toggle_build_panel()
@@ -191,6 +203,9 @@ func _run_ui_exclusivity_checks() -> void:
 		str(build_ok), str(build_highlight_ok), str(build_close_ok), str(placement_panel_ok),
 		str(painting_isolated_ok), str(demolish_prompt_ok), str(building_ok),
 		str(pause_ok), str(pause_highlight_ok), str(console_ok)])
+	checks.append("名称显示：建造模式建筑名 %s（%d 个）｜游客面板开启时游客名 %s｜关闭后建筑名隐藏 %s" % [
+		str(build_labels_ok), building_labels_on,
+		str(visitor_labels_ok), str(building_labels_hidden_ok)])
 
 
 func _run_build_mode_checks() -> void:
@@ -358,8 +373,10 @@ func _run_build_checks() -> void:
 	var roof_group_ok: bool = not world.interior_sort.visible and not world.ground_sort.visible \
 		and world.active_actor_sort == world.outdoor_sort \
 		and actor_probe.get_parent() == world.outdoor_sort
-	var global_layers_ok: bool = shop.roof_root.get_parent() == world.outdoor_sort \
-		and shop.roof_light_root.get_parent() == world.outdoor_sort \
+	var global_layers_ok: bool = shop.roof_sort_proxy != null \
+		and shop.roof_root.get_parent() == shop.roof_sort_proxy \
+		and shop.roof_sort_proxy.get_parent() == world.outdoor_sort \
+		and shop.roof_light_root.get_parent() == shop.roof_root \
 		and shop.interior.get_parent() == world.interior_sort \
 		and shop.ground_face.get_parent() == world.ground_sort \
 		and world.interior_sort.z_index > world.outdoor_sort.z_index \
@@ -1064,26 +1081,28 @@ func _run_ground_checks() -> void:
 	var trimmed_source: int = world.ground_lawn.get_cell_source_id(trimmed_lawn)
 	var continuous_grass_ok: bool = world.grass_field != null \
 		and world.grass_field.is_cell_eligible(wild) \
-		and not world.ground.visible \
-		and world.ground.get_used_cells().is_empty()
-	checks.append("新版草地分层：连续草场 %s｜修剪草坪源 %d｜旧草层为空 %s｜独立光照材质 %s" % [
+		and world.get_node_or_null("MapLayer/GroundGrass") == null
+	var continuous_lawn_ok: bool = world.lawn_field != null \
+		and world.lawn_field.is_cell_eligible(trimmed_lawn) \
+		and trimmed_source == -1
+	checks.append("新版草地分层：连续草场 %s｜连续修剪草坪 %s｜旧瓦片源 %d｜旧草层已移除 %s" % [
 		str(continuous_grass_ok),
+		str(continuous_lawn_ok),
 		trimmed_source,
-		str(world.ground.get_used_cells().is_empty()),
-		str(world.ground_lawn.material != null)])
-	var seasonal_ground_ok := true
+		str(world.get_node_or_null("MapLayer/GroundGrass") == null)])
+	var seasonal_ground_ok := false
+	var lawn_material: ShaderMaterial = world.lawn_field.get_field_material() \
+		if world.lawn_field != null else null
+	var lawn_palette_seen: Dictionary = {}
 	for season_id in ["spring", "summer", "autumn", "winter"]:
 		world._apply_ground_season(season_id)
-		var lawn_atlas := world.ground.tile_set.get_source(
-			World.GROUND_LAWN_SOURCE_ID) as TileSetAtlasSource
-		var lawn_path := lawn_atlas.texture.resource_path
-		if not lawn_path.ends_with(
-					"grass_trimmed/color_%s.png" % season_id) \
-				or lawn_atlas.texture.get_size() != Vector2(32.0, 32.0):
-			seasonal_ground_ok = false
-			break
+		if lawn_material != null:
+			lawn_palette_seen[lawn_material.get_shader_parameter(
+				"lawn_mid")] = true
 	world._apply_ground_season(SeasonCalendar.current_season_id())
-	checks.append("修剪草坪四季贴图随日历切换：%s" % str(seasonal_ground_ok))
+	seasonal_ground_ok = lawn_palette_seen.size() == 4
+	checks.append("修剪草坪四季材质随日历切换：%s（%d 套色盘）" % [
+		str(seasonal_ground_ok), lawn_palette_seen.size()])
 	world.set_ground(trimmed_lawn, World.GROUND_WILD)
 	world.set_ground(dense_grass, World.GROUND_DENSE_GRASS)
 	world.set_ground(stone_tile, World.GROUND_STONE_TILE)
@@ -1116,8 +1135,10 @@ func _run_ground_checks() -> void:
 		var wasteland_ok: bool = world.ground_type(wasteland_cell) == World.GROUND_WASTELAND \
 			and not world.is_walkable(wasteland_cell) \
 			and not world.can_place(wasteland_cell, Vector2i(1, 1)) \
-			and world.ground_misc.get_cell_source_id(wasteland_cell) == 4
-		checks.append("荒地：拆除地砖自动生成 %s（源 %d）" % [
+			and world.wasteland_field != null \
+			and world.wasteland_field.is_cell_eligible(wasteland_cell) \
+			and world.ground_misc.get_cell_source_id(wasteland_cell) == -1
+		checks.append("荒地：拆除地砖自动生成连续泥地 %s（旧瓦片源 %d）" % [
 			str(wasteland_ok), world.ground_misc.get_cell_source_id(wasteland_cell)])
 		world.set_ground(wasteland_cell, original_kind)
 	var grass_cell := Vector2i(-1, -1)

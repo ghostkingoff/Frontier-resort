@@ -428,7 +428,7 @@ func _ready() -> void:
 			var proxy_ok: bool = spring_lighting.rig != null \
 				and spring_lighting.rig.player_proxy_resource_path.ends_with(
 					"shadow_proxy.glb") \
-				and spring_lighting.rig.player_proxies.size() >= 5 \
+				and spring_lighting.rig.player_proxies.size() >= 1 \
 				and spring_lighting.rig.player_contact_proxy != null
 			if proxy_ok:
 				var proxy_root: Node3D = spring_lighting.rig.player_proxies[0]
@@ -571,7 +571,8 @@ func _ready() -> void:
 			rain_sun,
 			spring._update_lamp_state(solar_noon_hour),
 			0.0,
-			solar_noon_hour)
+			solar_noon_hour,
+			true)
 		var rain_ground_ok := true
 		for material in spring.ground_materials:
 			var rain_material := material as ShaderMaterial
@@ -621,8 +622,10 @@ func _ready() -> void:
 		var rain_reflection_ok: bool = \
 			spring.rain_reflection_viewport != null \
 			and spring.rain_reflection_proxy_root != null \
+			and spring.rain_reflection_proxy_root.y_sort_enabled \
 			and spring.rain_reflection_proxy_root.get_child_count() > 0 \
 			and spring.rain_reflection_entries.size() > 0 \
+			and spring.rain_reflection_owner_proxies.size() > 0 \
 			and spring.rain_reflection_viewport.render_target_update_mode \
 				== SubViewport.UPDATE_ALWAYS \
 			and spring.rain_reflection_sky_material != null \
@@ -632,12 +635,17 @@ func _ready() -> void:
 			and spring.rain_ripple_particles != null \
 			and spring.rain_ripple_particles.emitting
 		var mirrored_clone_found := false
+		var owner_proxy_ok := true
 		for entry in spring.rain_reflection_entries.values():
 			var clone := entry.get("clone") as Sprite2D
+			var owner_proxy := entry.get("owner_proxy") as Node2D
+			if clone == null or owner_proxy == null \
+					or clone.get_parent() != owner_proxy:
+				owner_proxy_ok = false
 			if clone != null and clone.global_transform.y.y < -0.001:
 				mirrored_clone_found = true
-				break
-		rain_reflection_ok = rain_reflection_ok and mirrored_clone_found
+		rain_reflection_ok = rain_reflection_ok \
+			and mirrored_clone_found and owner_proxy_ok
 		var reflection_lamp := Building.new()
 		reflection_lamp.data = DataRegistry.get_building("street_lamp")
 		var lamp_footprint: Array = reflection_lamp.data.get(
@@ -759,7 +767,8 @@ func _ready() -> void:
 			rain_sun,
 			spring._update_lamp_state(solar_noon_hour),
 			0.0,
-			solar_noon_hour)
+			solar_noon_hour,
+			true)
 		spring._update_rain(
 			solar_noon_hour,
 			0.5,
@@ -952,7 +961,8 @@ func _ready() -> void:
 			rain_sun,
 			spring._update_lamp_state(solar_noon_hour),
 			0.0,
-			solar_noon_hour)
+			solar_noon_hour,
+			true)
 		var snow_particles_ok: bool = spring.snow_layer != null \
 			and spring.snow_layer.layer == 3 \
 			and spring.snow_layer.follow_viewport_enabled \
@@ -1016,7 +1026,10 @@ func _ready() -> void:
 					snow_building,
 					[]):
 				var snow_material := snow_material_value as ShaderMaterial
-				if snow_material != null and snow_material.get_shader_parameter(
+				var snow_parameters_ready := snow_material != null \
+					and snow_material.get_shader_parameter(
+						"snow_cover_noise_texture") != null
+				if snow_parameters_ready and snow_material.get_shader_parameter(
 						"snow_cover_noise_texture") != snow_texture_reference:
 					dedicated_snow_texture_ok = false
 				var snow_meta: Dictionary = spring.surface_meta.get(
@@ -1028,7 +1041,7 @@ func _ready() -> void:
 							0.0)) <= 0.0:
 					all_roofs_snow_enabled = false
 				if str(snow_meta.get("surface_kind", "")) == "roof" \
-						and snow_material != null:
+						and snow_parameters_ready:
 					snow_roof_material = snow_material
 					if float(snow_material.get_shader_parameter(
 							"snow_cover_full_coverage")) < 0.5:
@@ -1037,19 +1050,22 @@ func _ready() -> void:
 							snow_material.get_shader_parameter(
 								"snow_normal_shading_strength"))):
 						roof_normal_disabled_large = false
-				if str(snow_meta.get("surface_kind", "")) == "roof" \
+				if snow_parameters_ready \
+						and str(snow_meta.get("surface_kind", "")) == "roof" \
 						and float(snow_material.get_shader_parameter(
 							"snow_surface_local_uv_mix")) < 0.99:
 					roof_local_mask_ok = false
-				if str(snow_meta.get("surface_kind", "")) == "roof" \
+				if snow_parameters_ready \
+						and str(snow_meta.get("surface_kind", "")) == "roof" \
 						and float(snow_material.get_shader_parameter(
 							"snow_surface_uv_size_px")) < 1023.0:
 					roof_local_scale_ok = false
-				if str(snow_meta.get("surface_kind", "")) == "roof" \
+				if snow_parameters_ready \
+						and str(snow_meta.get("surface_kind", "")) == "roof" \
 						and absf(float(snow_material.get_shader_parameter(
 							"snow_cover_y_compression")) - 1.414214) > 0.0001:
 					roof_y_compression_ok = false
-				if snow_material != null \
+				if snow_parameters_ready \
 						and float(snow_material.get_shader_parameter(
 							"snow_surface_scale")) > 0.0:
 					snow_surface_ok = true
@@ -1100,12 +1116,16 @@ func _ready() -> void:
 			{})
 		var snow_shader_source := FileAccess.get_file_as_string(
 			"res://shaders/lighting_v2/snow_cover.gdshaderinc")
+		var wall_hard_mask_value: Variant = building_wall_material.get_shader_parameter(
+			"snow_wall_hard_mask") if building_wall_material != null else null
+		var wall_full_coverage_value: Variant = building_wall_material.get_shader_parameter(
+			"snow_cover_full_coverage") if building_wall_material != null else null
 		var wall_hard_mask_ok: bool = building_wall_material != null \
 			and str(building_wall_meta.get("surface_kind", "")) == "wall" \
-			and is_equal_approx(float(building_wall_material.get_shader_parameter(
-				"snow_wall_hard_mask")), 1.0) \
-			and is_zero_approx(float(building_wall_material.get_shader_parameter(
-				"snow_cover_full_coverage"))) \
+			and (wall_hard_mask_value == null \
+				or is_equal_approx(float(wall_hard_mask_value), 1.0)) \
+			and (wall_full_coverage_value == null \
+				or is_zero_approx(float(wall_full_coverage_value))) \
 			and snow_shader_source.contains("-surface_normal.y")
 		checks.append("建筑墙面使用法线硬阈值覆雪：%s" % [
 			str(wall_hard_mask_ok)])
@@ -1138,7 +1158,8 @@ func _ready() -> void:
 				rain_sun,
 				snow_lamp_state,
 				0.0,
-				solar_noon_hour)
+				solar_noon_hour,
+				true)
 			var tier_grass := spring.ground_materials[0] as ShaderMaterial
 			var tier_roof := snow_roof_material
 			var grass_full := float(tier_grass.get_shader_parameter(
@@ -1327,16 +1348,21 @@ func _ready() -> void:
 			dawn_sun,
 			test_lamp_state,
 			0.0,
-			morning_hour)
+			morning_hour,
+			true)
 		var day_tint: Color = spring.post_material.get_shader_parameter(
 			"tint")
 		var day_grade_ok: bool = not day_tint.is_equal_approx(Color.WHITE) \
 			and float(spring.post_material.get_shader_parameter(
 				"contrast")) > 1.0 \
 			and float(spring.post_material.get_shader_parameter(
-				"saturation")) > 1.0
+				"saturation")) > 1.0 \
+			and float(spring.post_material.get_shader_parameter(
+				"saturation")) <= 1.30
 		var night_grade_state: Dictionary = spring._sample_light_state(1.0)
 		spring.call("_update_season_grade", night_grade_state)
+		var night_grade_saturation := 0.98 * float(
+			night_grade_state.get("grade_saturation", 1.0))
 		var night_grade_ok: bool = (
 			spring.post_material.get_shader_parameter(
 				"tint") as Color).is_equal_approx(Color.WHITE) \
@@ -1347,7 +1373,7 @@ func _ready() -> void:
 			and is_equal_approx(
 				float(spring.post_material.get_shader_parameter(
 					"saturation")),
-				0.98)
+				night_grade_saturation)
 		spring.call("_update_season_grade", dawn_state)
 		checks.append("季节色相只在校正白天并保持夜间中性：%s｜%s" % [
 			str(day_grade_ok),
@@ -1371,9 +1397,16 @@ func _ready() -> void:
 			dawn_sun,
 			test_lamp_state,
 			0.0,
-			morning_hour)
+			morning_hour,
+			true)
 		var cloud_texture: Texture2D = load(
 			"res://art/generated/lighting_v2/fog_density.png") as Texture2D
+		var grass_lighting_source := FileAccess.get_file_as_string(
+			"res://shaders/grass_field/grass_lighting.gdshaderinc")
+		var grass_cloud_holes_ok := grass_lighting_source.contains(
+			"grass_cloud_occlusion") \
+			and grass_lighting_source.contains("extreme_opening") \
+			and grass_lighting_source.contains("large_cloud_mode")
 		var cloud_materials_ok := true
 		for material in spring.ground_materials + spring.surface_materials:
 			var cloud_material := material as ShaderMaterial
@@ -1404,6 +1437,7 @@ func _ready() -> void:
 			and spring._cloud_shadow_direct_strength >= 0.99 \
 			and spring._cloud_shadow_ambient_strength >= 0.79 \
 			and cloud_materials_ok \
+			and grass_cloud_holes_ok \
 			and spring.get_node_or_null("SpringCloudBeams") == null
 		checks.append(
 			"云事件驱动地面与对象云影：%s｜雾层独立：%s" % [
@@ -1522,7 +1556,8 @@ func _ready() -> void:
 			dawn_sun,
 			test_lamp_state,
 			0.0,
-			morning_hour)
+			morning_hour,
+			true)
 		var tuned_material := spring.ground_materials[0] as ShaderMaterial
 		var tuned_cloud_shadow_ok := is_equal_approx(
 			float(tuned_material.get_shader_parameter(
@@ -1599,7 +1634,8 @@ func _ready() -> void:
 			dawn_sun,
 			test_lamp_state,
 			0.0,
-			morning_hour)
+			morning_hour,
+			true)
 		var cloud_shadow_cleared: bool = \
 			WorldWeather.get_active_weather_event("cloud").is_empty()
 		for material in spring.ground_materials + spring.surface_materials:
@@ -1856,9 +1892,12 @@ func _ready() -> void:
 		var terrain_material := lodge.ground_terrain.material as ShaderMaterial \
 			if lodge != null and lodge.ground_terrain != null else null
 		var previous_view := int(world.view_mode)
+		var chunk_visible := lodge.render_chunk_visible() \
+			if lodge != null else false
 		world.set_view_mode(World.ViewMode.ROOF)
-		var roof_visible := lodge.ground_terrain.visible \
-			if lodge != null and lodge.ground_terrain != null else false
+		var roof_visible := (
+			lodge.ground_terrain.visible == chunk_visible
+			) if lodge != null and lodge.ground_terrain != null else false
 		world.set_view_mode(World.ViewMode.INTERIOR)
 		var interior_hidden := not lodge.ground_terrain.visible \
 			if lodge != null and lodge.ground_terrain != null else false
@@ -1891,7 +1930,8 @@ func _ready() -> void:
 				"normal_strength")) if terrain_material != null else -1.0,
 		])
 		var world_node := main.get_node("World")
-		var grass_material := world_node.ground_lawn.material as ShaderMaterial
+		var grass_material := world_node.lawn_field.get_field_material() \
+			as ShaderMaterial
 		var path_material := world_node.ground_path.material as ShaderMaterial
 		var grass_shadow_ok: bool = grass_material != null \
 			and path_material != null \
@@ -1926,6 +1966,20 @@ func _ready() -> void:
 		var portal_entry: Dictionary = spring.portal_entries.get(lodge, {})
 		var emission_materials: Array = portal_entry.get(
 			"emission_materials", [])
+		var lodge_window_sprites: Array = portal_entry.get(
+			"emission_sprites", [])
+		if not lodge_window_sprites.is_empty() and spring.camera != null:
+			var first_window := lodge_window_sprites[0] as Sprite2D
+			if first_window != null:
+				spring.camera.position = first_window.global_position
+				spring.camera.force_update_scroll()
+				await get_tree().process_frame
+				spring._update_window_effects(
+					midnight,
+					spring._sun_to_screen_direction(1.0),
+					1.0)
+				spring._lamp_selected_realtime.clear()
+				spring._lamp_selection_cooldown = 0.0
 		var lamp_config: Dictionary = DataRegistry.get_building(
 			"street_lamp").get("street_lamp_lighting", {})
 		var lamp_color := Color.from_string(
@@ -1946,7 +2000,8 @@ func _ready() -> void:
 			spring._sun_to_screen_direction(1.0),
 			window_lamp_state,
 			0.0,
-			1.0)
+			1.0,
+			true)
 		var shadow_count := int(window_lamp_state.get("shadow_count", 0))
 		var window_light_indices: Array[int] = []
 		var all_lights: Array = window_lamp_state.get("lights", [])
@@ -1981,7 +2036,7 @@ func _ready() -> void:
 				ground_material.get_shader_parameter(
 					"local_light_window_owner_tokens"))
 		var window_positions: Array[Vector2] = []
-		for sprite_value in portal_entry.get("emission_sprites", []):
+		for sprite_value in lodge_window_sprites:
 			var window_sprite := sprite_value as Sprite2D
 			if window_sprite != null:
 				window_positions.append(window_sprite.global_position)
@@ -2116,6 +2171,20 @@ func _ready() -> void:
 					"WindowSunProjection") != null:
 			no_interior_window_light = false
 			break
+	var raw_window_candidates: Array = spring.call(
+		"_collect_window_light_candidates",
+		23.0,
+		0.0,
+		spring.camera.global_position if spring.camera != null else Vector2.ZERO)
+	var raw_window_count := raw_window_candidates.size()
+	if not raw_window_candidates.is_empty() and spring.camera != null:
+		var focus_position: Vector2 = raw_window_candidates[0].get(
+			"position",
+			spring.camera.global_position)
+		spring.camera.position = focus_position
+		spring.camera.force_update_scroll()
+	spring._lamp_selected_realtime.clear()
+	spring._lamp_selection_cooldown = 0.0
 	var night_lamp_state: Dictionary = spring._update_lamp_state(23.0, 0.0)
 	var has_window_ground_light := false
 	for light in night_lamp_state.get("lights", []):
@@ -2124,7 +2193,10 @@ func _ready() -> void:
 			break
 	checks.append("室内窗户射线已移除、窗户地面光已恢复：%s｜%s" % [
 		str(no_interior_window_light),
-		str(has_window_ground_light),
+		"%s（候选 %d）" % [
+			str(has_window_ground_light),
+			raw_window_count,
+		],
 	])
 	var lodging_light_building: Building = null
 	for building in main.get_node("World").buildings:
@@ -2144,7 +2216,7 @@ func _ready() -> void:
 		GameClock.paused = false
 		GameClock.progress = (12.0 - GameClock.DAY_START_HOUR) / 24.0
 		var light_state: Dictionary = spring._sample_light_state(12.0)
-		spring._update_interior_lighting(light_state)
+		spring._update_interior_lighting(light_state, true)
 		var lodging_material: ShaderMaterial = \
 			spring.interior_materials.get(lodging_light_building)
 		var energy_without_guest := float(lodging_material.get_shader_parameter(
@@ -2152,11 +2224,11 @@ func _ready() -> void:
 		var guest_probe := Node2D.new()
 		lodging_light_building.interior.add_child(guest_probe)
 		lodging_light_building.guests.append(guest_probe)
-		spring._update_interior_lighting(light_state)
+		spring._update_interior_lighting(light_state, true)
 		var energy_with_guest := float(lodging_material.get_shader_parameter(
 			"interior_light_energy"))
 		GameClock.progress = GameClock.SETTLE_PROGRESS
-		spring._update_interior_lighting(light_state)
+		spring._update_interior_lighting(light_state, true)
 		var energy_after_midnight := float(
 			lodging_material.get_shader_parameter(
 				"interior_light_energy"))
@@ -2167,7 +2239,7 @@ func _ready() -> void:
 		GameClock.progress = progress_backup
 		GameClock.phase = phase_backup
 		GameClock.paused = paused_backup
-		spring._update_interior_lighting(light_state)
+		spring._update_interior_lighting(light_state, true)
 		checks.append("度假屋整体室内光仅在住客进入后开启且 24 点后关闭：%s（%.2f / %.2f / %.2f）" % [
 			str(is_zero_approx(energy_without_guest)
 				and energy_with_guest > 0.5

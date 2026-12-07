@@ -5,6 +5,8 @@ extends Node2D
 ## Logical cells are used only as an eligibility mask. Grass roots, long/short
 ## regions, density and wind travel are derived from continuous world space.
 
+signal load_completed
+
 const CELL := 32
 const LANE_HEIGHT_PX := 8.0
 const WATER_EDGE_INSET_PX := 5.0
@@ -48,9 +50,72 @@ var _season_wind_multiplier := 1.0
 var _quad_mesh: QuadMesh
 var _wind_time_seconds := 0.0
 var _active_lanes: Dictionary = {}
+var _async_loading := false
+var _loaded := false
+var _season_rebuild_pending := false
+var _render_chunk_rect := Rect2()
+var _has_render_chunk_rect := false
 
 
 func configure(
+		size_cells: Vector2i,
+		new_profile: GrassFieldProfile = null) -> void:
+	_initialize_configuration(size_cells, new_profile)
+	_build_field_noise()
+	_build_eligibility_mask()
+	_build_building_occlusion_mask()
+	_build_blade_atlas()
+	_create_base_layer()
+	_create_chunk_root()
+	apply_season("spring")
+	_loaded = true
+	process_priority = 100
+	set_process(true)
+
+
+func configure_async(
+		size_cells: Vector2i,
+		world: Node,
+		new_profile: GrassFieldProfile = null,
+		season_id: String = "spring") -> void:
+	_initialize_configuration(size_cells, new_profile)
+	_async_loading = true
+	_loaded = false
+	set_process(false)
+	await _build_field_noise_async()
+	if not is_inside_tree():
+		return
+	_build_eligibility_mask()
+	_build_building_occlusion_mask()
+	_build_blade_atlas()
+	_create_base_layer()
+	_create_chunk_root()
+	apply_season(season_id)
+	await _rebuild_from_world_async(world)
+	if not is_inside_tree():
+		return
+	await _rebuild_building_occlusion_async(world)
+	if not is_inside_tree():
+		return
+	if _season_rebuild_pending:
+		_season_rebuild_pending = false
+		await _rebuild_all_chunks_async()
+	_async_loading = false
+	_loaded = true
+	process_priority = 100
+	set_process(true)
+	load_completed.emit()
+
+
+func is_loaded() -> bool:
+	return _loaded
+
+
+func is_loading_async() -> bool:
+	return _async_loading
+
+
+func _initialize_configuration(
 		size_cells: Vector2i,
 		new_profile: GrassFieldProfile = null) -> void:
 	field_size_cells = size_cells
@@ -64,15 +129,6 @@ func configure(
 		ceili(float(field_size_cells.y) / float(_chunk_size_cells)))
 	_quad_mesh = QuadMesh.new()
 	_quad_mesh.size = Vector2.ONE
-	_build_field_noise()
-	_build_eligibility_mask()
-	_build_building_occlusion_mask()
-	_build_blade_atlas()
-	_create_base_layer()
-	_create_chunk_root()
-	apply_season("spring")
-	process_priority = 100
-	set_process(true)
 
 
 func get_surface_materials() -> Array[ShaderMaterial]:
@@ -84,6 +140,14 @@ func get_surface_materials() -> Array[ShaderMaterial]:
 	return materials
 
 
+func get_base_material() -> ShaderMaterial:
+	return base_material
+
+
+func get_blade_material() -> ShaderMaterial:
+	return blade_material
+
+
 func attach_to_y_sort(parent: Node2D) -> void:
 	if parent == null:
 		return
@@ -92,6 +156,12 @@ func attach_to_y_sort(parent: Node2D) -> void:
 		var lane_item := lane as MultiMeshInstance2D
 		if lane_item != null and lane_item.get_parent() != parent:
 			lane_item.reparent(parent, true)
+
+
+func set_render_chunk_rect(world_rect: Rect2) -> void:
+	_render_chunk_rect = world_rect
+	_has_render_chunk_rect = world_rect.size.x > 0.0 \
+		and world_rect.size.y > 0.0
 
 
 func apply_season(season_id: String) -> void:
@@ -129,7 +199,10 @@ func apply_season(season_id: String) -> void:
 			"grass_blade_light",
 			palette["blade_light"])
 	if season_changed and not _chunks.is_empty():
-		_rebuild_all_chunks()
+		if _async_loading:
+			_season_rebuild_pending = true
+		else:
+			_rebuild_all_chunks()
 
 
 func rebuild_from_world(world: Node) -> void:
@@ -156,6 +229,40 @@ func rebuild_from_world(world: Node) -> void:
 	_eligibility_texture.update(_eligibility_image)
 	_base_eligibility_texture.update(_base_eligibility_image)
 	_rebuild_all_chunks()
+
+
+func _rebuild_from_world_async(world: Node) -> void:
+	if world == null or _eligibility_image == null:
+		return
+	_water_cells.clear()
+	var row_step := 20
+	for start_y in range(0, field_size_cells.y, row_step):
+		if not is_inside_tree():
+			return
+		var end_y := mini(start_y + row_step, field_size_cells.y)
+		for y in range(start_y, end_y):
+			for x in range(field_size_cells.x):
+				var cell := Vector2i(x, y)
+				var is_water := world.has_method("is_water_cell") \
+					and bool(world.call("is_water_cell", cell))
+				if is_water:
+					_water_cells[cell] = true
+				_eligibility_image.set_pixel(
+					x,
+					y,
+					Color.WHITE \
+						if _is_world_cell_eligible(world, cell) \
+						else Color.BLACK)
+				_base_eligibility_image.set_pixel(
+					x,
+					y,
+					Color.WHITE \
+						if _is_world_ground_eligible(world, cell) \
+						else Color.BLACK)
+		await get_tree().process_frame
+	_eligibility_texture.update(_eligibility_image)
+	_base_eligibility_texture.update(_base_eligibility_image)
+	await _rebuild_all_chunks_async()
 
 
 func update_cell_from_world(world: Node, cell: Vector2i) -> void:
@@ -226,6 +333,49 @@ func rebuild_building_occlusion(world: Node) -> void:
 					mask_x,
 					mask_y,
 					Color.WHITE)
+	_building_occlusion_texture.update(_building_occlusion_image)
+
+
+func _rebuild_building_occlusion_async(world: Node) -> void:
+	if world == null or _building_occlusion_image == null:
+		return
+	_building_occlusion_image.fill(Color.BLACK)
+	var rows_until_yield := 64
+	for building_value in world.get("buildings"):
+		if not is_inside_tree():
+			return
+		var building := building_value as Building
+		if building == null or building.ground_terrain == null \
+				or building.ground_terrain.texture == null:
+			continue
+		var texture := building.ground_terrain.texture
+		var image := texture.get_image()
+		if image == null:
+			continue
+		if image.is_compressed():
+			image.decompress()
+		for y in range(image.get_height()):
+			for x in range(image.get_width()):
+				if image.get_pixel(x, y).a < 0.08:
+					continue
+				var world_position := building.ground_terrain.to_global(
+					Vector2(float(x) + 0.5, float(y) + 0.5))
+				var mask_x := floori(
+					world_position.x / float(BUILDING_MASK_PIXEL_PX))
+				var mask_y := floori(
+					world_position.y / float(BUILDING_MASK_PIXEL_PX))
+				if mask_x < 0 or mask_y < 0 \
+						or mask_x >= BUILDING_MASK_SIZE.x \
+						or mask_y >= BUILDING_MASK_SIZE.y:
+					continue
+				_building_occlusion_image.set_pixel(
+					mask_x,
+					mask_y,
+					Color.WHITE)
+			rows_until_yield -= 1
+			if rows_until_yield <= 0:
+				rows_until_yield = 64
+				await get_tree().process_frame
 	_building_occlusion_texture.update(_building_occlusion_image)
 
 
@@ -327,6 +477,36 @@ func _build_field_noise() -> void:
 		FIELD_NOISE_SIZE.y,
 		false,
 		Image.FORMAT_RGBA8)
+	var noises := _make_field_noises()
+	_fill_field_noise_range(
+		_field_image,
+		noises,
+		0,
+		FIELD_NOISE_SIZE.y)
+	_field_texture = ImageTexture.create_from_image(_field_image)
+
+
+func _build_field_noise_async() -> void:
+	_field_image = Image.create(
+		FIELD_NOISE_SIZE.x,
+		FIELD_NOISE_SIZE.y,
+		false,
+		Image.FORMAT_RGBA8)
+	var noises := _make_field_noises()
+	var row_step := 24
+	for start_y in range(0, FIELD_NOISE_SIZE.y, row_step):
+		if not is_inside_tree():
+			return
+		_fill_field_noise_range(
+			_field_image,
+			noises,
+			start_y,
+			mini(start_y + row_step, FIELD_NOISE_SIZE.y))
+		await get_tree().process_frame
+	_field_texture = ImageTexture.create_from_image(_field_image)
+
+
+func _make_field_noises() -> Dictionary:
 	var height_noise := FastNoiseLite.new()
 	height_noise.seed = 14273
 	height_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -353,7 +533,24 @@ func _build_field_noise() -> void:
 	patch_noise.frequency = 0.032
 	patch_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
 	patch_noise.fractal_octaves = 3
-	for y in range(FIELD_NOISE_SIZE.y):
+	return {
+		"height": height_noise,
+		"density": density_noise,
+		"detail": detail_noise,
+		"patch": patch_noise,
+	}
+
+
+func _fill_field_noise_range(
+		image: Image,
+		noises: Dictionary,
+		start_y: int,
+		end_y: int) -> void:
+	var height_noise := noises["height"] as FastNoiseLite
+	var density_noise := noises["density"] as FastNoiseLite
+	var detail_noise := noises["detail"] as FastNoiseLite
+	var patch_noise := noises["patch"] as FastNoiseLite
+	for y in range(start_y, end_y):
 		for x in range(FIELD_NOISE_SIZE.x):
 			var warp := detail_noise.get_noise_2d(x, y) * 10.0
 			var height_value := clampf(
@@ -373,7 +570,7 @@ func _build_field_noise() -> void:
 				patch_noise.get_noise_2d(x, y) * 0.5 + 0.5,
 				0.0,
 				1.0)
-			_field_image.set_pixel(
+			image.set_pixel(
 				x,
 				y,
 				Color(
@@ -381,7 +578,6 @@ func _build_field_noise() -> void:
 					density_value,
 					detail_value,
 					patch_value))
-	_field_texture = ImageTexture.create_from_image(_field_image)
 
 
 func _build_eligibility_mask() -> void:
@@ -490,6 +686,9 @@ func _create_base_layer() -> void:
 	base_material.set_shader_parameter("eligibility_mask",
 		_base_eligibility_texture)
 	base_material.set_shader_parameter("field_size_px", field_size_px)
+	base_material.set_shader_parameter(
+		"texture_y_compression",
+		World.TEXTURE_Y_COMPRESSION)
 	_base_rect = ColorRect.new()
 	_base_rect.name = "ContinuousGrassBase"
 	_base_rect.position = Vector2.ZERO
@@ -528,13 +727,27 @@ func _create_chunk_root() -> void:
 	_chunk_root = Node2D.new()
 	_chunk_root.name = "GrassBladeChunks"
 	add_child(_chunk_root)
-	_blade_parent = _chunk_root
+	if _blade_parent == null:
+		_blade_parent = _chunk_root
 
 
 func _rebuild_all_chunks() -> void:
 	for chunk_y in range(_chunk_grid_size.y):
 		for chunk_x in range(_chunk_grid_size.x):
 			_build_chunk(Vector2i(chunk_x, chunk_y))
+
+
+func _rebuild_all_chunks_async() -> void:
+	var chunks_since_yield := 0
+	for chunk_y in range(_chunk_grid_size.y):
+		for chunk_x in range(_chunk_grid_size.x):
+			if not is_inside_tree():
+				return
+			_build_chunk(Vector2i(chunk_x, chunk_y))
+			chunks_since_yield += 1
+			if chunks_since_yield >= 2:
+				chunks_since_yield = 0
+				await get_tree().process_frame
 
 
 func _build_chunk(cell_chunk_coord: Vector2i) -> void:
@@ -683,7 +896,9 @@ func _set_lane_instances(
 			0.0,
 			Vector2(
 				root.x,
-				root.y - LANE_HEIGHT_PX * 0.5 - height_px * 0.5))
+				root.y - LANE_HEIGHT_PX * 0.5
+					+ World.ACTOR_FOOT_SORT_OFFSET_PX
+					- height_px * 0.5))
 		var instance_color: Color = candidate["color"]
 		var instance_custom: Color = candidate["custom"]
 		multimesh.set_instance_transform_2d(
@@ -704,7 +919,8 @@ func _ensure_lane_node(lane_key: Vector2i) -> MultiMeshInstance2D:
 	lane.name = "GrassLane_%d_%d" % [lane_key.x, lane_key.y]
 	lane.position = Vector2(
 		float(lane_key.x) * _lane_width_px,
-		float(lane_key.y) * LANE_HEIGHT_PX + LANE_HEIGHT_PX * 0.5)
+		float(lane_key.y) * LANE_HEIGHT_PX + LANE_HEIGHT_PX * 0.5
+			- World.ACTOR_FOOT_SORT_OFFSET_PX)
 	lane.texture = blade_atlas
 	lane.material = blade_material
 	lane.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -818,8 +1034,12 @@ func _process(_delta: float) -> void:
 		float(profile.full_density_margin_cells) * CELL)
 	var offscreen_rect := full_density_rect.grow(
 		float(profile.offscreen_margin_cells) * CELL)
-	var stream_exit_rect := offscreen_rect.grow(
-		float(profile.cull_release_margin_cells) * CELL)
+	var stream_rect := _render_chunk_rect \
+		if _has_render_chunk_rect else offscreen_rect
+	var stream_exit_rect := stream_rect
+	if not _has_render_chunk_rect:
+		stream_exit_rect = stream_rect.grow(
+			float(profile.cull_release_margin_cells) * CELL)
 	var lod_ratio := _lod_instance_ratio(camera.zoom.x)
 	if blade_material != null:
 		blade_material.set_shader_parameter(
@@ -832,10 +1052,10 @@ func _process(_delta: float) -> void:
 		blade_material.set_shader_parameter(
 			"grass_offscreen_rect",
 			Vector4(
-				offscreen_rect.position.x,
-				offscreen_rect.position.y,
-				offscreen_rect.end.x,
-				offscreen_rect.end.y))
+				stream_rect.position.x,
+				stream_rect.position.y,
+				stream_rect.end.x,
+				stream_rect.end.y))
 		blade_material.set_shader_parameter(
 			"grass_outer_keep_ratio",
 			profile.offscreen_density_ratio)
@@ -851,22 +1071,26 @@ func _process(_delta: float) -> void:
 		active_lane.set_meta("render_band", "hidden")
 		_active_lanes.erase(active_key)
 	var first_column := floori(
-		offscreen_rect.position.x / _lane_width_px)
+		stream_rect.position.x / _lane_width_px)
 	var last_column := ceili(
-		offscreen_rect.end.x / _lane_width_px) - 1
+		stream_rect.end.x / _lane_width_px) - 1
 	var first_lane := floori(
-		offscreen_rect.position.y / LANE_HEIGHT_PX)
+		stream_rect.position.y / LANE_HEIGHT_PX)
 	var last_lane := ceili(
-		offscreen_rect.end.y / LANE_HEIGHT_PX) - 1
+		stream_rect.end.y / LANE_HEIGHT_PX) - 1
 	for column_x in range(first_column, last_column + 1):
 		for lane_y in range(first_lane, last_lane + 1):
 			var lane_key := Vector2i(column_x, lane_y)
 			var lane := _chunks.get(lane_key) as MultiMeshInstance2D
 			if lane == null:
 				continue
-			lane.visible = true
-			lane.set_meta("render_band", "stream")
+			lane.visible = lod_ratio > 0.0
+			lane.set_meta(
+				"render_band",
+				"stream" if lane.visible else "culled")
 			_active_lanes[lane_key] = true
+			if not lane.visible:
+				continue
 			var previous_ratio := float(lane.get_meta(
 				"render_ratio",
 				-1.0))
@@ -931,16 +1155,15 @@ func _camera_world_rect(camera: Camera2D) -> Rect2:
 
 
 func _lod_instance_ratio(zoom_value: float) -> float:
-	if zoom_value >= profile.lod_near_zoom:
+	if zoom_value >= profile.lod_full_zoom:
 		return 1.0
-	if zoom_value <= profile.lod_far_zoom:
-		return profile.lod_far_instance_ratio
-	var t := clampf(
-		(profile.lod_near_zoom - zoom_value)
-			/ maxf(profile.lod_near_zoom - profile.lod_far_zoom, 0.001),
-		0.0,
-		1.0)
-	return lerpf(1.0, profile.lod_far_instance_ratio, t)
+	if zoom_value >= profile.lod_three_quarter_zoom:
+		return 0.75
+	if zoom_value >= profile.lod_half_zoom:
+		return 0.5
+	if zoom_value > profile.lod_quarter_zoom:
+		return 0.25
+	return 0.0
 
 
 func _apply_chunk_lod(

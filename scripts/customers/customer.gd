@@ -24,6 +24,7 @@ const WAKE_LATEST := 7.5        # 07:30
 
 var type_data: Dictionary = {}
 var customer_name := "游客"
+var name_label: Label
 var budget_total := 0
 var budget_left := 0
 var spent_total := 0
@@ -110,6 +111,24 @@ func setup(customer_type: Dictionary, world_ref: Node2D, spawn_pos: Vector2,
 func _build_sprite() -> void:
 	var base := str(type_data.get("sprite", "res://art/placeholder/characters/Boy"))
 	_build_sprite_base(base + "/walk.png", base + "/idle.png")
+	name_label = Label.new()
+	name_label.name = "NameLabel"
+	name_label.text = customer_name
+	name_label.visible = false
+	name_label.z_index = 4
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_label.add_theme_font_size_override("font_size", 15)
+	name_label.add_theme_color_override(
+		"font_color",
+		Color(1.0, 0.94, 0.74, 0.96))
+	name_label.add_theme_color_override(
+		"font_outline_color",
+		Color(0.04, 0.03, 0.03, 0.92))
+	name_label.add_theme_constant_override("outline_size", 3)
+	name_label.position = Vector2(-64.0, -43.0)
+	name_label.size = Vector2(128.0, 20.0)
+	add_child(name_label)
 
 
 func set_indoor_lighting(on: bool) -> void:
@@ -158,11 +177,25 @@ func _notification(what: int) -> void:
 # ---------- 主循环 ----------
 
 func _process(delta: float) -> void:
+	refresh_visitor_name_visibility()
 	_process_behavior(delta)
 	var idle_delta := 0.0
 	if not GameClock.paused and GameClock.phase != GameClock.Phase.SETTLEMENT:
 		idle_delta = delta * GameClock.time_scale()
 	_tick_idle_animation(idle_delta)
+
+
+func refresh_visitor_name_visibility() -> void:
+	if name_label == null:
+		return
+	var visible_in_viewport := false
+	if world != null and bool(world.get("visitor_labels_visible")):
+		var screen_position: Vector2 = get_viewport().get_canvas_transform() \
+			* (global_position + Vector2(0.0, -18.0))
+		visible_in_viewport = Rect2(
+			Vector2.ZERO,
+			get_viewport_rect().size).grow(24.0).has_point(screen_position)
+	name_label.visible = visible_in_viewport
 
 
 func _process_behavior(delta: float) -> void:

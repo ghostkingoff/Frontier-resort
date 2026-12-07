@@ -80,6 +80,8 @@ var light_off_hour: float:
 	get:
 		return float(data.get("light_off_hour", close_hour()))
 var rot_step := 0                      # 可旋转建筑的朝向：0=下、1=左、2=上、3=右（顺时针一档 90°）
+var _render_chunk_visible := true
+var _applied_view_mode: int = World.ViewMode.ROOF
 
 
 func setup(building_data: Dictionary, at_cell: Vector2i, world_ref: Node2D) -> void:
@@ -124,6 +126,8 @@ func rotate_clockwise() -> void:
 		return
 	rot_step = (rot_step + 1) % 4
 	_apply_rotation()
+	if world != null and world.has_signal("building_proxy_geometry_changed"):
+		world.building_proxy_geometry_changed.emit(self)
 
 
 func dir_rects() -> Array:
@@ -462,7 +466,7 @@ func _register_global_layers() -> void:
 		world.outdoor_sort.add_child(roof_sort_proxy)
 		roof_sort_proxy.global_position = global_position + Vector2(
 			float(footprint.x) * CELL * 0.5,
-			wall_foot_offset_y())
+			wall_foot_offset_y() - World.ACTOR_FOOT_SORT_OFFSET_PX)
 		roof_root.reparent(roof_sort_proxy, true)
 		roof_root.z_index = 0
 		if roof_light_root != null:
@@ -476,6 +480,7 @@ func _register_global_layers() -> void:
 	if label != null and label.get_parent() != world.outdoor_sort:
 		label.reparent(world.outdoor_sort, true)
 		label.z_index = 2
+	_refresh_label()
 
 
 func wall_foot_offset_y() -> float:
@@ -669,7 +674,7 @@ func _build_three_quarter(tex: Texture2D, rect: Rect2, width: float, height: flo
 func _build_label() -> void:
 	label = Label.new()
 	label.text = display_name()
-	label.visible = bool(data.get("show_label", true))
+	label.visible = false
 	label.add_theme_font_size_override("font_size", 20)
 	label.add_theme_color_override("font_color", Color(1, 1, 1, 0.92))
 	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
@@ -692,11 +697,17 @@ func display_name() -> String:
 func set_level(new_level: int) -> void:
 	level = max(1, new_level)
 	_refresh_label()
+	if world != null and world.has_signal("building_proxy_geometry_changed"):
+		world.building_proxy_geometry_changed.emit(self)
 
 
 func _refresh_label() -> void:
 	if label:
 		label.text = display_name()
+		label.visible = world != null \
+			and bool(world.get("building_labels_visible")) \
+			and bool(data.get("show_label", true)) \
+			and _render_chunk_visible
 
 
 func category() -> String:
@@ -1474,17 +1485,72 @@ func apply_view_mode(mode: int) -> void:
 	# 三种显示层：屋顶 / 屋内 / 地面。
 	# 屋顶层和地面层都隐藏整组 InteriorLayer —— 里面的游客自然也不显示；
 	# 只有「屋内」模式会打开 InteriorLayer。
-	var show_roof_layer := mode == World.ViewMode.ROOF
-	var show_interior_layer := mode == World.ViewMode.INTERIOR
-	var show_ground_layer := mode == World.ViewMode.GROUND
+	_applied_view_mode = mode
+	_apply_view_mode_visibility()
+
+
+func set_render_chunk_visible(value: bool) -> void:
+	if _render_chunk_visible == value:
+		return
+	_render_chunk_visible = value
+	_apply_view_mode_visibility()
+	_refresh_label()
+
+
+func render_chunk_visible() -> bool:
+	return _render_chunk_visible
+
+
+func render_world_bounds() -> Rect2:
+	var bounds := Rect2(
+		global_position - Vector2(CELL * 2.0, CELL * 4.0),
+		Vector2(footprint * CELL) + Vector2(CELL * 4.0, CELL * 8.0))
+	for sprite in [
+		exterior,
+		ground_face,
+		ground_terrain,
+		interior_texture,
+		wall_texture,
+		roof_texture,
+		side_face,
+		front_face,
+		roof_face,
+	]:
+		var item := sprite as Sprite2D
+		if item == null or not is_instance_valid(item) \
+				or item.texture == null:
+			continue
+		var local_rect := item.get_rect()
+		var corners := [
+			item.to_global(local_rect.position),
+			item.to_global(Vector2(
+				local_rect.end.x,
+				local_rect.position.y)),
+			item.to_global(Vector2(
+				local_rect.position.x,
+				local_rect.end.y)),
+			item.to_global(local_rect.end),
+		]
+		for corner in corners:
+			bounds = bounds.expand(corner)
+	return bounds.grow(CELL)
+
+
+func _apply_view_mode_visibility() -> void:
+	var show_roof_layer := _applied_view_mode == World.ViewMode.ROOF
+	var show_interior_layer := _applied_view_mode == World.ViewMode.INTERIOR
+	var show_ground_layer := _applied_view_mode == World.ViewMode.GROUND
+	visible = _render_chunk_visible
 	if ground_face:
-		ground_face.visible = show_ground_layer
+		ground_face.visible = _render_chunk_visible and show_ground_layer
 	if ground_terrain:
-		ground_terrain.visible = show_roof_layer
+		ground_terrain.visible = _render_chunk_visible and show_roof_layer
 	if roof_root:
 		roof_root.visible = show_roof_layer
+	if roof_sort_proxy:
+		roof_sort_proxy.visible = _render_chunk_visible and show_roof_layer
 	if interior:
-		interior.visible = show_interior_layer
+		interior.visible = _render_chunk_visible and show_interior_layer
 	if bool(data.get("always_visible", false)):
 		if ground_face:
 			ground_face.visible = false
@@ -1492,6 +1558,8 @@ func apply_view_mode(mode: int) -> void:
 			ground_terrain.visible = false
 		if roof_root:
 			roof_root.visible = true
+		if roof_sort_proxy:
+			roof_sort_proxy.visible = _render_chunk_visible
 		if interior:
 			interior.visible = false
 

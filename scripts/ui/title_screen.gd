@@ -305,6 +305,7 @@ func _refresh_mode_row() -> void:
 	for entry in [
 		{"mode": SaveManager.MODE_INITIAL, "text": "初始模式"},
 		{"mode": SaveManager.MODE_FULL_TEST, "text": "完全测试"},
+		{"mode": SaveManager.MODE_BUILDING_STRESS, "text": "建筑高压测试"},
 	]:
 		var picked: bool = SaveManager.new_game_mode == str(entry["mode"])
 		var b := UIKit.button(str(entry["text"]), Vector2(220, 52))
@@ -322,6 +323,8 @@ func _refresh_mode_row() -> void:
 
 
 func _mode_description(mode: String) -> String:
+	if mode == SaveManager.MODE_BUILDING_STRESS:
+		return "建筑高压测试：全地图铺设可行走石砖，可建造区域用间隔 1～3 格的建筑尽量填满，并开放全部物资。用于测试大量建筑下的帧率。"
 	if mode == SaveManager.MODE_FULL_TEST:
 		return "完全测试：知名度 1000，建造菜单里全部 28 栋建筑都已建好并接好路，员工招满，每种物资各 1000 件。用来快速验证各个系统。"
 	return "初始模式：知名度 100，正常的开局配置（8 栋常用建筑 + 招待厅），门口小路已接好。正式玩就用这个。"

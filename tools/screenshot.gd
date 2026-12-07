@@ -10,6 +10,7 @@ var frames := 0
 var showroom_holder: Node2D
 var view_mode := ""      # shelves = 把镜头对准货架区（完全测试模式用）｜ janitor = 保洁工人
 var janitor_cam_target: Node2D = null
+var grass_footline_marker: Line2D = null
 
 
 func _ready() -> void:
@@ -59,6 +60,289 @@ func _ready() -> void:
 	_spawn_demo_customers()
 	if view_mode == "janitor":
 		await _setup_janitor_scene()
+	elif view_mode == "grass_footline":
+		await _setup_grass_footline_scene()
+	elif view_mode == "wasteland":
+		await _setup_wasteland_scene()
+	elif view_mode == "lawn":
+		await _setup_lawn_scene()
+	elif view_mode == "labels":
+		await _setup_labels_scene()
+	elif view_mode == "async_entry":
+		await _setup_async_entry_scene()
+	elif view_mode == "cloud_shadow":
+		await _setup_cloud_shadow_scene()
+	elif view_mode == "lamp_cache":
+		await _setup_lamp_cache_scene()
+
+
+func _setup_grass_footline_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var player := scene_world.player_avatar
+	if player == null:
+		get_tree().quit(1)
+		return
+	var probe_cell := Vector2i(-9999, -9999)
+	for y in range(4, scene_world.build_area.end.y):
+		for x in range(4, scene_world.build_area.end.x):
+			var cell := Vector2i(x, y)
+			if scene_world.ground_type(cell) != World.GROUND_WILD:
+				continue
+			if scene_world.grass_field == null \
+					or not scene_world.grass_field.is_cell_eligible(cell):
+				continue
+			probe_cell = cell
+			break
+		if probe_cell.x != -9999:
+			break
+	if probe_cell.x == -9999:
+		get_tree().quit(1)
+		return
+	player.detach_to(scene_world.cell_center(probe_cell))
+	player._facing = 0
+	player._show_idle_frame(false)
+	scene_world.set_view_mode(World.ViewMode.ROOF)
+	_set_hour(12.0)
+	var hud := main.get_node_or_null("HUD") as CanvasLayer
+	if hud != null:
+		hud.visible = false
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(8.0, 8.0)
+	camera.position = player.global_position + Vector2(0.0, 2.0)
+	var marker_y := player.global_position.y \
+		+ World.ACTOR_FOOT_SORT_OFFSET_PX
+	grass_footline_marker = Line2D.new()
+	grass_footline_marker.name = "FootlineReference"
+	grass_footline_marker.z_index = 4000
+	grass_footline_marker.width = 1.0
+	grass_footline_marker.default_color = Color(1.0, 0.2, 0.15, 0.95)
+	grass_footline_marker.add_point(
+		Vector2(player.global_position.x - 72.0, marker_y))
+	grass_footline_marker.add_point(
+		Vector2(player.global_position.x + 72.0, marker_y))
+	add_child(grass_footline_marker)
+
+
+func _setup_wasteland_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var origin := Vector2i(-9999, -9999)
+	var patch_size := Vector2i(9, 7)
+	for y in range(
+			scene_world.build_area.position.y,
+			scene_world.build_area.end.y - patch_size.y):
+		for x in range(
+				scene_world.build_area.position.x,
+				scene_world.build_area.end.x - patch_size.x):
+			var candidate := Vector2i(x, y)
+			var clear := true
+			for py in range(patch_size.y):
+				for px in range(patch_size.x):
+					var cell := candidate + Vector2i(px, py)
+					if scene_world.occupancy.has(cell) \
+							or scene_world.is_wall(cell) \
+							or scene_world.is_water_cell(cell):
+						clear = false
+						break
+				if not clear:
+					break
+			if clear:
+				origin = candidate
+				break
+		if origin.x != -9999:
+			break
+	if origin.x == -9999:
+		get_tree().quit(1)
+		return
+	for py in range(patch_size.y):
+		for px in range(patch_size.x):
+			scene_world.set_ground(
+				origin + Vector2i(px, py),
+				World.GROUND_WASTELAND)
+	scene_world.set_view_mode(World.ViewMode.ROOF)
+	_set_hour(12.0)
+	var hud := main.get_node_or_null("HUD") as CanvasLayer
+	if hud != null:
+		hud.visible = false
+	for building_value in scene_world.buildings:
+		var building := building_value as Building
+		if building != null and building.label != null:
+			building.label.visible = false
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(2.2, 2.2)
+	camera.position = scene_world.cell_center(
+		origin + Vector2i(patch_size.x / 2, patch_size.y / 2))
+
+
+func _setup_lawn_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var origin := Vector2i(-9999, -9999)
+	var patch_size := Vector2i(9, 7)
+	for y in range(
+			scene_world.build_area.position.y,
+			scene_world.build_area.end.y - patch_size.y):
+		for x in range(
+				scene_world.build_area.position.x,
+				scene_world.build_area.end.x - patch_size.x):
+			var candidate := Vector2i(x, y)
+			var clear := true
+			for py in range(patch_size.y):
+				for px in range(patch_size.x):
+					var cell := candidate + Vector2i(px, py)
+					if scene_world.occupancy.has(cell) \
+							or scene_world.is_wall(cell) \
+							or scene_world.is_water_cell(cell):
+						clear = false
+						break
+				if not clear:
+					break
+			if clear:
+				origin = candidate
+				break
+		if origin.x != -9999:
+			break
+	if origin.x == -9999:
+		get_tree().quit(1)
+		return
+	for py in range(patch_size.y):
+		for px in range(patch_size.x):
+			scene_world.set_ground(
+				origin + Vector2i(px, py),
+				World.GROUND_LAWN)
+	scene_world.set_view_mode(World.ViewMode.ROOF)
+	_set_hour(12.0)
+	var hud := main.get_node_or_null("HUD") as CanvasLayer
+	if hud != null:
+		hud.visible = false
+	for building_value in scene_world.buildings:
+		var building := building_value as Building
+		if building != null and building.label != null:
+			building.label.visible = false
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(4.0, 4.0)
+	camera.position = scene_world.cell_center(
+		origin + Vector2i(patch_size.x / 2, patch_size.y / 2))
+
+
+func _setup_labels_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(1.3, 1.3)
+	camera.position = scene_world.cell_center(Vector2i(58, 39))
+	_set_hour(12.0)
+
+
+func _setup_async_entry_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(1.3, 1.3)
+	camera.position = scene_world.cell_center(Vector2i(58, 39))
+	_set_hour(12.0)
+
+
+func _setup_cloud_shadow_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(1.3, 1.3)
+	camera.position = scene_world.cell_center(Vector2i(58, 39))
+	_set_hour(10.0)
+	WorldWeather.trigger_weather_event("cloud", "large", 24.0)
+	GameClock.cycle_length_seconds = 1000000000.0
+	GameClock.paused = true
+	var lighting := main.get_node_or_null("SpringWorldLighting")
+	if lighting != null:
+		lighting.call("_update_cloud_shadow", 0.0)
+		lighting.set("_cloud_shadow_strength", 1.0)
+		lighting.set("_god_ray_visibility", 1.0)
+		var hour := 10.0
+		var state: Dictionary = lighting.call("_sample_light_state", hour)
+		var sun_screen: Vector3 = lighting.call(
+			"_sun_to_screen_direction", hour)
+		var lamp_state: Dictionary = lighting.call(
+			"_update_lamp_state", hour, float(state["sun_energy"]))
+		lighting.call(
+			"_update_surface_parameters",
+			state,
+			sun_screen,
+			lamp_state,
+			0.0,
+			hour)
+		lighting.call("_update_god_rays", state, sun_screen, 0.0)
+		lighting.set_process(false)
+
+
+func _setup_lamp_cache_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var area := scene_world.build_area
+	var origin := Vector2i(-9999, -9999)
+	for y in range(area.position.y, area.end.y - 7, 2):
+		for x in range(area.position.x, area.end.x - 7, 2):
+			var candidate := Vector2i(x, y)
+			var clear := true
+			for oy in range(0, 7, 2):
+				for ox in range(0, 7, 2):
+					if not scene_world.can_place(
+							candidate + Vector2i(ox, oy),
+							Vector2i.ONE):
+						clear = false
+						break
+				if not clear:
+					break
+			if clear:
+				origin = candidate
+				break
+		if origin.x != -9999:
+			break
+	if origin.x == -9999:
+		get_tree().quit(1)
+		return
+	for oy in range(0, 7):
+		for ox in range(0, 7):
+			scene_world.set_ground(
+				origin + Vector2i(ox, oy),
+				World.GROUND_STONE_TILE)
+	for oy in range(0, 7, 2):
+		for ox in range(0, 7, 2):
+			scene_world.place_building(
+				"street_lamp",
+				origin + Vector2i(ox, oy))
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(2.8, 2.8)
+	camera.position = scene_world.cell_center(origin + Vector2i(3, 3))
+	camera.force_update_scroll()
+	_set_hour(23.2)
+	GameClock.paused = true
+	for customer_value in get_tree().get_nodes_in_group("customers"):
+		var customer := customer_value as Node2D
+		if customer == null:
+			continue
+		customer.set_process(false)
+		customer.global_position = scene_world.cell_center(
+			origin + Vector2i(3, 3)) + Vector2(28.0, 10.0)
+		break
+	var player = scene_world.get("player_avatar")
+	if player != null and is_instance_valid(player):
+		player.detach_to(scene_world.cell_center(
+			origin + Vector2i(3, 3)) + Vector2(-28.0, 10.0))
+		player.set_controlled(true)
+		player._facing = 0
+		player._show_idle_frame(false)
+	if OS.get_cmdline_user_args().has("--debug-actor-shadow"):
+		for customer_value in get_tree().get_nodes_in_group("customers"):
+			var customer := customer_value as Node2D
+			if customer != null:
+				var customer_sprite := customer.get_node_or_null(
+					"Sprite") as Sprite2D
+				if customer_sprite != null:
+					customer_sprite.modulate.a = 0.0
+		if player != null and is_instance_valid(player) and player.sprite != null:
+			player.sprite.modulate.a = 0.0
 
 
 func _setup_janitor_scene() -> void:
@@ -125,6 +409,27 @@ func _process(_delta: float) -> void:
 	frames += 1
 	if view_mode == "lights" or view_mode == "lights_occlusion":
 		_process_light_shots()
+		return
+	if view_mode == "grass_footline":
+		_process_grass_footline_shots()
+		return
+	if view_mode == "wasteland":
+		_process_wasteland_shots()
+		return
+	if view_mode == "lawn":
+		_process_lawn_shots()
+		return
+	if view_mode == "labels":
+		_process_label_shots()
+		return
+	if view_mode == "async_entry":
+		_process_async_entry_shots()
+		return
+	if view_mode == "cloud_shadow":
+		_process_cloud_shadow_shots()
+		return
+	if view_mode == "lamp_cache":
+		_process_lamp_cache_shots()
 		return
 	if view_mode == "player_light":
 		_process_player_light_shots()
@@ -385,13 +690,59 @@ func _process_light_shots() -> void:
 		_set_hour(23.7)
 		scene_world.set_view_mode(World.ViewMode.ROOF)
 	if frames == 50:
+		_print_lamp_optimization_state()
 		_capture("shot_20_street_lamp_night.png")
 	if frames == 70:
 		lamp.rotate_clockwise()
 	if frames == 90:
+		_print_lamp_optimization_state()
 		_capture("shot_21_street_lamp_rotated.png")
 	if frames == 110:
 		get_tree().quit()
+
+
+func _print_lamp_optimization_state() -> void:
+	var lighting := main.get_node_or_null("SpringWorldLighting")
+	if lighting == null:
+		return
+	var cached_textures := 0
+	for entry_value in lighting.get("lamp_shadow_cache").values():
+		var entry: Dictionary = entry_value
+		if entry.get("texture") is Texture2D:
+			cached_textures += 1
+	var lightmap_sprites: Dictionary = lighting.get(
+		"world_lamp_lightmap_sprites")
+	var lighting_rig := lighting.get("rig") as LightingRig3D
+	var realtime_pages := int(lighting_rig.get(
+		"active_lamp_page_count")) if lighting_rig != null else 0
+	var visible_actor_shadows := 0
+	var active_actor_shadow_sets := 0
+	for shadows_value in lighting.get(
+			"analytic_actor_lamp_shadows").values():
+		var visible_for_actor := 0
+		for shadow_value in shadows_value:
+			var shadow := shadow_value as Sprite2D
+			if shadow != null and shadow.visible:
+				visible_for_actor += 1
+		if visible_for_actor > 0:
+			active_actor_shadow_sets += 1
+			visible_actor_shadows += visible_for_actor
+	var player_foot: Vector2 = lighting.call("_player_foot_position")
+	var screen_center: Vector2 = lighting.get("camera").get_screen_center_position()
+	print("[lamp-shot] zoom=%.2f center=%s player=%s static_energy=%.2f lightmap=%d cache=%d/%d pages=%d actor_shadow_sets=%d actor_shadows=%d queue=%d baking=%s" % [
+		float(lighting.get("camera").zoom.x),
+		str(screen_center),
+		str(player_foot),
+		float(lighting.get("_world_lamp_lightmap_energy")),
+		lightmap_sprites.size(),
+		cached_textures,
+		lighting.get("lamp_shadow_cache").size(),
+		realtime_pages,
+		active_actor_shadow_sets,
+		visible_actor_shadows,
+		(lighting.get("_lamp_cache_queue") as Array).size(),
+		str(lighting.get("_lamp_cache_baking")),
+	])
 
 
 func _process_player_light_shots() -> void:
@@ -554,6 +905,181 @@ func _process_next_lighting_shots() -> void:
 		_capture("shot_next_lodge_interior_night.png")
 	if frames == 205:
 		get_tree().quit()
+
+
+func _process_grass_footline_shots() -> void:
+	if frames == 45:
+		_capture("shot_grass_footline.png")
+	if frames == 60:
+		get_tree().quit()
+
+
+func _process_wasteland_shots() -> void:
+	if frames == 45:
+		_capture("shot_wasteland.png")
+	if frames == 60:
+		get_tree().quit()
+
+
+func _process_lawn_shots() -> void:
+	if frames == 45:
+		_capture("shot_lawn.png")
+	if frames == 60:
+		get_tree().quit()
+
+
+func _process_label_shots() -> void:
+	if frames == 30:
+		_capture("labels_normal.png")
+	if frames == 40:
+		var hud := main.get_node_or_null("HUD")
+		if hud != null:
+			hud.call("_toggle_build_panel")
+	if frames == 60:
+		_capture("labels_build_mode.png")
+	if frames == 70:
+		var hud := main.get_node_or_null("HUD")
+		if hud != null:
+			hud.call("_toggle_build_panel")
+			hud.call("_toggle_visitor_panel")
+	if frames == 90:
+		_capture("labels_visitor_panel.png")
+	if frames == 100:
+		get_tree().quit()
+
+
+func _process_async_entry_shots() -> void:
+	if frames == 2:
+		_capture("async_entry_black.png")
+	if frames == 60:
+		_capture("async_entry_fading.png")
+	if frames == 130:
+		_capture("async_entry_loaded.png")
+	if frames == 145:
+		get_tree().quit()
+
+
+func _process_cloud_shadow_shots() -> void:
+	if frames == 40:
+		var scene_world := main.get_node("World") as World
+		var lighting := main.get_node_or_null("SpringWorldLighting")
+		var material := scene_world.grass_field.get_base_material()
+		print("[cloud-shot] tier=%s god_visible=%s beam=%.3f rays=%d coverage=%.3f direct=%.3f ambient=%.3f grass_direct=%.3f grass_coverage=%.3f" % [
+			str(lighting.get("_cloud_shadow_tier")),
+			str(lighting.get("god_ray_layer").visible),
+			float(lighting.get("god_ray_material").get_shader_parameter(
+				"beam_visibility")),
+			int(lighting.get("god_ray_material").get_shader_parameter(
+				"spot_energy_scale") > 0.001),
+			float(lighting.get("_cloud_shadow_coverage")),
+			float(lighting.get("_cloud_shadow_direct_strength")),
+			float(lighting.get("_cloud_shadow_ambient_strength")),
+			float(material.get_shader_parameter(
+				"cloud_shadow_direct_strength")),
+			float(material.get_shader_parameter(
+				"cloud_shadow_coverage")),
+		])
+	if frames == 50:
+		_capture("cloud_shadow_large.png")
+	if frames == 65:
+		get_tree().quit()
+
+
+func _process_lamp_cache_shots() -> void:
+	if frames == 30 and OS.get_cmdline_user_args().has(
+			"--debug-actor-shadow"):
+		var lighting := main.get_node_or_null(
+			"SpringWorldLighting") as SpringWorldLighting
+		if lighting != null:
+			var debug_texture := _make_shadow_debug_texture(
+				lighting.actor_shadow_texture)
+			for shadows_value in lighting.analytic_actor_lamp_shadows.values():
+				for shadow_value in shadows_value:
+					var shadow := shadow_value as Sprite2D
+					if shadow != null:
+						shadow.texture = debug_texture
+						shadow.modulate = Color(1.0, 0.0, 0.0, 1.0)
+			lighting.set_process(false)
+	if frames == 80 and OS.get_cmdline_user_args().has(
+			"--debug-flat-lamp-overlay"):
+		var lighting := main.get_node_or_null("SpringWorldLighting")
+		if lighting != null:
+			for overlay_value in lighting.get("lamp_ground_overlays").values():
+				var overlay := overlay_value as Sprite2D
+				var material := overlay.material as ShaderMaterial \
+					if overlay != null else null
+				if material != null:
+					material.set_shader_parameter(
+						"use_static_shadow", false)
+					material.set_shader_parameter(
+						"overlay_strength", 1.0)
+	if frames == 90:
+		_print_lamp_optimization_state()
+		_save_first_lamp_cache_mask()
+		_save_world_lamp_lightmap()
+		_capture("lamp_cache_close_zoom.png")
+	if frames == 100:
+		var camera: Camera2D = main.get_node("Camera")
+		camera.zoom = Vector2(0.7, 0.7)
+		camera.force_update_scroll()
+	if frames == 125:
+		_print_lamp_optimization_state()
+		_capture("lamp_cache_wide_zoom.png")
+	if frames == 140:
+		get_tree().quit()
+
+
+func _save_first_lamp_cache_mask() -> void:
+	var lighting := main.get_node_or_null("SpringWorldLighting")
+	if lighting == null:
+		return
+	for entry_value in lighting.get("lamp_shadow_cache").values():
+		var entry: Dictionary = entry_value
+		var texture := entry.get("texture") as Texture2D
+		if texture == null:
+			continue
+		var image := texture.get_image()
+		if image == null:
+			continue
+		var path := "res://.tmp/lamp_cache_mask_debug.png"
+		var error := image.save_png(path)
+		print("[lamp-shot] cache mask -> %s (%s)" % [
+			path,
+			error_string(error),
+		])
+		return
+
+
+func _save_world_lamp_lightmap() -> void:
+	var lighting := main.get_node_or_null("SpringWorldLighting")
+	if lighting == null:
+		return
+	var viewport := lighting.get(
+		"world_lamp_lightmap_viewport") as SubViewport
+	if viewport == null:
+		return
+	var image := viewport.get_texture().get_image()
+	if image == null or image.is_empty():
+		return
+	var path := "res://.tmp/world_lamp_lightmap_debug.png"
+	var error := image.save_png(path)
+	print("[lamp-shot] lightmap -> %s (%s)" % [
+		path,
+		error_string(error),
+	])
+
+
+func _make_shadow_debug_texture(source: Texture2D) -> ImageTexture:
+	if source == null:
+		return null
+	var image := source.get_image()
+	if image == null or image.is_empty():
+		return null
+	for y in range(image.get_height()):
+		for x in range(image.get_width()):
+			var pixel := image.get_pixel(x, y)
+			image.set_pixel(x, y, Color(1.0, 1.0, 1.0, pixel.a))
+	return ImageTexture.create_from_image(image)
 
 
 func _set_hour(hour: float) -> void:

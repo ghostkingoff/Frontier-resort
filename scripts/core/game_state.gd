@@ -60,7 +60,10 @@ func reset() -> void:
 
 func apply_new_game_mode(mode: String) -> void:
 	# 开局模式在 reset() 之后调用：只改「新游戏」的起始条件，读档一律以存档内容为准
-	if mode == SaveManager.MODE_FULL_TEST:
+	if mode in [
+			SaveManager.MODE_FULL_TEST,
+			SaveManager.MODE_BUILDING_STRESS,
+		]:
 		fame = FULL_TEST_FAME
 		money = FULL_TEST_MONEY
 		reputation = FULL_TEST_REPUTATION
@@ -69,7 +72,10 @@ func apply_new_game_mode(mode: String) -> void:
 		fame_changed.emit(fame)
 		for id in DataRegistry.item_order:
 			add_item(id, FULL_TEST_ITEM_COUNT)
-		print("[GameState] 完全测试模式：资金 %s ｜ 口碑 %.0f ｜ 知名度 %d ｜ 物资 %d 种各 %d 件" % [
+		var mode_name := "建筑高压测试" \
+			if mode == SaveManager.MODE_BUILDING_STRESS else "完全测试模式"
+		print("[GameState] %s：资金 %s ｜ 口碑 %.0f ｜ 知名度 %d ｜ 物资 %d 种各 %d 件" % [
+			mode_name,
 			format_money(money), reputation, int(fame),
 			DataRegistry.item_order.size(), FULL_TEST_ITEM_COUNT])
 

@@ -3,6 +3,7 @@ render_mode unshaded;
 
 #include "res://shaders/lighting_v2/ground_projection.gdshaderinc"
 #include "res://shaders/lighting_v2/snow_cover.gdshaderinc"
+#include "res://shaders/lighting_v2/world_lamp_lighting.gdshaderinc"
 
 uniform sampler2D normal_texture : filter_linear, repeat_disable;
 uniform sampler2D specular_texture : filter_linear, repeat_disable;
@@ -67,6 +68,7 @@ uniform float interior_light_energy : hint_range(0.0, 3.0) = 0.0;
 uniform int local_light_count = 0;
 uniform int shadowed_light_count = 0;
 uniform bool surface_receive_local_lights = true;
+uniform bool surface_use_world_lamp_lightmap = false;
 uniform bool apply_wall_lamp_front_gate = false;
 uniform float wall_foot_world_y = 0.0;
 uniform float wall_lamp_foot_fade_px : hint_range(0.1, 32.0) = 8.0;
@@ -437,10 +439,22 @@ void fragment() {
 	vec3 local_direct = vec3(0.0);
 	vec3 local_specular = vec3(0.0);
 	float lamp_visibility = 0.0;
-	vec4 lamp_page_0 = texture(lamp_shadow_texture_0, SCREEN_UV);
-	vec4 lamp_page_1 = texture(lamp_shadow_texture_1, SCREEN_UV);
-	vec4 lamp_page_2 = texture(lamp_shadow_texture_2, SCREEN_UV);
-	vec4 lamp_page_3 = texture(lamp_shadow_texture_3, SCREEN_UV);
+	vec4 lamp_page_0 = vec4(0.0);
+	vec4 lamp_page_1 = vec4(0.0);
+	vec4 lamp_page_2 = vec4(0.0);
+	vec4 lamp_page_3 = vec4(0.0);
+	if (shadowed_light_count > 0) {
+		lamp_page_0 = texture(lamp_shadow_texture_0, SCREEN_UV);
+		if (shadowed_light_count > 3) {
+			lamp_page_1 = texture(lamp_shadow_texture_1, SCREEN_UV);
+		}
+		if (shadowed_light_count > 6) {
+			lamp_page_2 = texture(lamp_shadow_texture_2, SCREEN_UV);
+		}
+		if (shadowed_light_count > 9) {
+			lamp_page_3 = texture(lamp_shadow_texture_3, SCREEN_UV);
+		}
+	}
 	for (int light_index = 0; light_index < 32; light_index++) {
 		if (!surface_receive_local_lights
 				|| light_index >= local_light_count) {
@@ -541,7 +555,6 @@ void fragment() {
 		local_specular += light_color.rgb * light_energy
 			* radial * specular * specular_strength * light_visibility;
 	}
-
 	vec3 view_dir_sun = vec3(0.0, 0.0, 1.0);
 	vec3 sun_half = normalize(to_sun + view_dir_sun);
 	float sun_shininess = mix(10.0, 72.0, gloss);
@@ -559,6 +572,9 @@ void fragment() {
 		- extreme_cloud_mode * (1.0 - extreme_opening) * 0.78;
 	vec3 local_lit = base.rgb * (interior_ambient + local_direct)
 		+ local_specular;
+	if (surface_receive_local_lights && surface_use_world_lamp_lightmap) {
+		local_lit += base.rgb * world_lamp_light_at(v_world_position);
+	}
 	vec3 lit = environmental_lit + local_lit;
 	lit *= 1.0 - 0.22 * (1.0 - detail_sun_visibility)
 		* smoothstep(0.015, 0.22, sun_energy);

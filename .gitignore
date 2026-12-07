@@ -40,3 +40,7 @@ __pycache__/
 Thumbs.db
 desktop.ini
 *~
+
+# ---------- 与游戏仓库无关的本地材料和缓存 ----------
+/career_competition/
+/capture_ue_level.py

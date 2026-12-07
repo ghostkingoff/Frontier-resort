@@ -20,6 +20,7 @@ var rain_mode := false
 var snow_mode := false
 var day_mode := false
 var cloud_large_mode := false
+var building_stress_mode := false
 
 
 func _ready() -> void:
@@ -29,6 +30,9 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--full-map":
 			SaveManager.new_game_mode = SaveManager.MODE_FULL_TEST
+		elif arg == "--building-stress":
+			SaveManager.new_game_mode = SaveManager.MODE_BUILDING_STRESS
+			building_stress_mode = true
 		elif arg == "--fog":
 			fog_mode = true
 		elif arg == "--morning":
@@ -82,21 +86,22 @@ func _ready() -> void:
 	var lodge: Building = _find_building("lodge_ordinary")
 	if lodge != null:
 		camera.position = world.cell_center(Vector2i(20, 20))
-		for job in [
-			[Vector2i(5, 8), Vector2i(0, 0)],
-			[Vector2i(10, 12), Vector2i(0, 0)],
-			[Vector2i(16, 7), Vector2i(0, 0)],
-			[Vector2i(23, 8), Vector2i(1, 0)],
-			[Vector2i(28, 12), Vector2i(1, 0)],
-			[Vector2i(34, 8), Vector2i(1, 0)],
-			[Vector2i(8, 35), Vector2i(0, 1)],
-			[Vector2i(13, 38), Vector2i(0, 1)],
-			[Vector2i(17, 34), Vector2i(0, 1)],
-			[Vector2i(24, 34), Vector2i(1, 1)],
-			[Vector2i(29, 38), Vector2i(1, 1)],
-			[Vector2i(34, 34), Vector2i(1, 1)],
-		]:
-			_place_lamp(job[0], job[1])
+		if not building_stress_mode:
+			for job in [
+				[Vector2i(5, 8), Vector2i(0, 0)],
+				[Vector2i(10, 12), Vector2i(0, 0)],
+				[Vector2i(16, 7), Vector2i(0, 0)],
+				[Vector2i(23, 8), Vector2i(1, 0)],
+				[Vector2i(28, 12), Vector2i(1, 0)],
+				[Vector2i(34, 8), Vector2i(1, 0)],
+				[Vector2i(8, 35), Vector2i(0, 1)],
+				[Vector2i(13, 38), Vector2i(0, 1)],
+				[Vector2i(17, 34), Vector2i(0, 1)],
+				[Vector2i(24, 34), Vector2i(1, 1)],
+				[Vector2i(29, 38), Vector2i(1, 1)],
+				[Vector2i(34, 34), Vector2i(1, 1)],
+			]:
+				_place_lamp(job[0], job[1])
 	_spawn_stress_customers()
 
 
@@ -195,14 +200,21 @@ func _finish() -> void:
 		p99 * 1000.0,
 		fps,
 	])
-	var lamp_state: Dictionary = main.get_node(
-		"SpringWorldLighting")._update_lamp_state(GameClock.hour_of_day())
-	print("[lighting-v2-perf] 动态角色代理 %d ｜ 建筑 %d ｜ 照明灯 %d ｜ 阴影灯 %d ｜ 页 %d" % [
+	var spring_lighting := main.get_node_or_null(
+		"SpringWorldLighting") as SpringWorldLighting
+	if spring_lighting == null:
+		print("[lighting-v2-perf] SpringWorldLighting unavailable")
+		get_tree().quit(1)
+		return
+	var lamp_state: Dictionary = spring_lighting._update_lamp_state(
+		GameClock.hour_of_day())
+	print("[lighting-v2-perf] 动态角色代理 %d ｜ 建筑 %d ｜ 局部窗灯/动态灯 %d ｜ 路灯实时页 %d ｜ 世界灯光图灯具 %d ｜ 缓存 %d" % [
 		world.get_tree().get_nodes_in_group("customers").size()
 			+ (1 if world.player_avatar != null else 0),
 		world.buildings.size(),
 		(lamp_state.get("lights", []) as Array).size(),
-		int(lamp_state.get("shadow_count", 0)),
-		main.get_node("SpringWorldLighting").rig.active_lamp_page_count,
+		spring_lighting.rig.active_lamp_page_count,
+		spring_lighting.world_lamp_lightmap_sprites.size(),
+		spring_lighting.lamp_shadow_cache.size(),
 	])
 	get_tree().quit()

@@ -1,14 +1,12 @@
 shader_type canvas_item;
 render_mode unshaded;
 
+#include "res://shaders/lighting_v2/world_lamp_lighting.gdshaderinc"
+
 uniform sampler2D normal_texture : filter_linear, repeat_disable;
 uniform sampler2D specular_texture : filter_linear, repeat_disable;
 uniform sampler2D occlusion_texture : filter_linear, repeat_disable;
 uniform sampler2D sun_shadow_texture : filter_linear, repeat_disable;
-uniform sampler2D lamp_shadow_texture_0 : filter_linear, repeat_disable;
-uniform sampler2D lamp_shadow_texture_1 : filter_linear, repeat_disable;
-uniform sampler2D lamp_shadow_texture_2 : filter_linear, repeat_disable;
-uniform sampler2D lamp_shadow_texture_3 : filter_linear, repeat_disable;
 
 uniform vec3 sun_direction = vec3(0.0, 0.6, 0.8);
 uniform vec3 sun_color : source_color = vec3(1.0, 0.93, 0.78);
@@ -18,7 +16,6 @@ uniform float sky_energy : hint_range(0.0, 2.0) = 0.58;
 uniform float exposure : hint_range(0.1, 3.0) = 1.0;
 
 uniform int local_light_count = 0;
-uniform int shadowed_light_count = 0;
 uniform vec4 local_light_positions[32];
 uniform vec4 local_light_colors[32];
 uniform float local_light_falloff_powers[32];
@@ -85,10 +82,6 @@ void fragment() {
 	vec3 local_direct = vec3(0.0);
 	vec3 local_specular = vec3(0.0);
 	float lamp_visibility = 0.0;
-	vec4 lamp_page_0 = texture(lamp_shadow_texture_0, SCREEN_UV);
-	vec4 lamp_page_1 = texture(lamp_shadow_texture_1, SCREEN_UV);
-	vec4 lamp_page_2 = texture(lamp_shadow_texture_2, SCREEN_UV);
-	vec4 lamp_page_3 = texture(lamp_shadow_texture_3, SCREEN_UV);
 	for (int light_index = 0; light_index < 32; light_index++) {
 		if (light_index >= local_light_count) {
 			break;
@@ -122,34 +115,6 @@ void fragment() {
 		}
 
 		float light_visibility = 1.0;
-		if (light_index < shadowed_light_count) {
-			vec4 lamp_channels;
-			if (light_index < 3) {
-				lamp_channels = lamp_page_0;
-			} else if (light_index < 6) {
-				lamp_channels = lamp_page_1;
-			} else if (light_index < 9) {
-				lamp_channels = lamp_page_2;
-			} else {
-				lamp_channels = lamp_page_3;
-			}
-			int channel_index = light_index % 3;
-			if (channel_index == 0) {
-				light_visibility = lamp_channels.r;
-			} else if (channel_index == 1) {
-				light_visibility = lamp_channels.g;
-			} else {
-				light_visibility = lamp_channels.b;
-			}
-			light_visibility = smoothstep(
-				0.008,
-				0.20,
-				light_visibility);
-			light_visibility = mix(
-				1.0,
-				light_visibility,
-				lamp_shadow_strength);
-		}
 		lamp_visibility = max(lamp_visibility, light_visibility);
 
 		vec3 to_lamp = normalize(lamp_delta);
@@ -178,7 +143,8 @@ void fragment() {
 		sky_ambient + sun_direct + local_direct)
 		+ sun_color * sun_energy * sun_specular
 			* sun_visibility * specular_strength
-		+ local_specular;
+		+ local_specular
+		+ base.rgb * world_lamp_light_at(v_world_position);
 	if (debug_mode == 1) {
 		COLOR = base;
 	} else if (debug_mode == 2) {

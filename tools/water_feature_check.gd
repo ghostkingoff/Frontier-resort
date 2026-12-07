@@ -520,6 +520,9 @@ func _run_checks() -> void:
 		"buildable_water_static_ice"))
 	var static_ice_texture := surface_material.get_shader_parameter(
 		"buildable_water_static_ice_texture") as Texture2D
+	var static_ice_y_compression := float(
+		surface_material.get_shader_parameter(
+			"buildable_water_static_ice_y_compression"))
 	var bed_static_ice_flag := float(bed_material.get_shader_parameter(
 		"buildable_water_static_ice"))
 	var static_ice_image := static_ice_texture.get_image() \
@@ -555,6 +558,9 @@ func _run_checks() -> void:
 			and static_ice_image != null
 			and static_ice_image.get_width() == 768
 			and static_ice_image.get_height() == 896
+			and is_equal_approx(
+				static_ice_y_compression,
+				World.TEXTURE_Y_COMPRESSION)
 			and bool(ice_surface_audit.get("pixel_aligned", false))
 			and int(ice_surface_audit.get("tile_size", 0)) == 32
 			and is_zero_approx(float(ice_surface_audit.get(
@@ -565,7 +571,7 @@ func _run_checks() -> void:
 				0.0)) > 0.05
 			and tile_shader_source.contains(
 				"buildable_water_static_ice_texture"),
-		"surface=%.1f bed=%.1f texture=%s size=%s grid=%s seam=%.5f" % [
+		"surface=%.1f bed=%.1f texture=%s size=%s squash=%.5f grid=%s seam=%.5f" % [
 			static_ice_flag,
 			bed_static_ice_flag,
 			static_ice_texture.resource_path.get_file() \
@@ -574,6 +580,7 @@ func _run_checks() -> void:
 				static_ice_image.get_width(),
 				static_ice_image.get_height())) \
 					if static_ice_image != null else "null",
+			static_ice_y_compression,
 			str(ice_surface_audit.get("grid_cells", [])),
 			float(ice_surface_audit.get("seam_max_error", 1.0)),
 		])

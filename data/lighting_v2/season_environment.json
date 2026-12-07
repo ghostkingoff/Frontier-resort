@@ -30,17 +30,18 @@
       "south_component": 0.12,
       "cloud_coverage": 0.62,
       "cloud_strength": 0.58,
-      "bounce_color": "#57C49A",
-      "bounce_energy": 0.16,
+      "grade_saturation": 0.97,
+      "bounce_color": "#6F8177",
+      "bounce_energy": 0.10,
       "phases": [
-        {"id":"night","name":"夜间","start_hour":19.833,"end_hour":27.65,"sun_elevation_min_deg":-30.0,"sun_elevation_max_deg":-18.0,"sky_color":"#08142D","sky_energy":0.002,"sun_color":"#000000","sun_energy":0.00,"exposure":0.12,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#57C49A","bounce_energy":0.002},
-        {"id":"blue_hour","name":"黎明蓝调","start_hour":3.667,"end_hour":5.2,"sun_elevation_min_deg":-18.0,"sun_elevation_max_deg":-0.8,"sky_color":"#213B6B","sky_energy":0.15,"sun_color":"#000000","sun_energy":0.00,"exposure":0.27,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#57C49A","bounce_energy":0.16},
-        {"id":"sunrise","name":"日出","start_hour":5.2,"end_hour":5.767,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":6.0,"sky_color":"#638CAE","sky_energy":0.29,"sun_color":"#FF956A","sun_energy":0.36,"exposure":0.49,"shadow_alpha":0.24,"shadow_softness":0.58,"bounce_color":"#57C49A","bounce_energy":0.16},
-        {"id":"morning","name":"上午","start_hour":5.783,"end_hour":10.483,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":62.6,"sky_color":"#83DCCB","sky_energy":0.55,"sun_color":"#FFDEA0","sun_energy":0.66,"exposure":0.72,"shadow_alpha":0.42,"shadow_softness":0.32,"bounce_color":"#57C49A","bounce_energy":0.16},
-        {"id":"noon","name":"正午","start_hour":10.5,"end_hour":13.0,"sun_elevation_min_deg":62.6,"sun_elevation_max_deg":62.6,"sky_color":"#A9E6D7","sky_energy":0.64,"sun_color":"#FFF1C4","sun_energy":0.76,"exposure":0.80,"shadow_alpha":0.52,"shadow_softness":0.28,"bounce_color":"#57C49A","bounce_energy":0.16},
-        {"id":"afternoon","name":"下午","start_hour":13.017,"end_hour":17.7,"sun_elevation_min_deg":62.6,"sun_elevation_max_deg":6.0,"sky_color":"#72CEC4","sky_energy":0.52,"sun_color":"#FFD394","sun_energy":0.60,"exposure":0.70,"shadow_alpha":0.40,"shadow_softness":0.36,"bounce_color":"#57C49A","bounce_energy":0.16},
-        {"id":"sunset","name":"日落","start_hour":17.717,"end_hour":18.283,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":-0.8,"sky_color":"#6A7DAA","sky_energy":0.28,"sun_color":"#FF805C","sun_energy":0.32,"exposure":0.45,"shadow_alpha":0.22,"shadow_softness":0.62,"bounce_color":"#57C49A","bounce_energy":0.16},
-        {"id":"dusk","name":"暮色蓝调","start_hour":18.3,"end_hour":19.817,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":-18.0,"sky_color":"#1C3159","sky_energy":0.14,"sun_color":"#000000","sun_energy":0.00,"exposure":0.26,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#57C49A","bounce_energy":0.16}
+        {"id":"night","name":"夜间","start_hour":19.833,"end_hour":27.65,"sun_elevation_min_deg":-30.0,"sun_elevation_max_deg":-18.0,"sky_color":"#101724","sky_energy":0.002,"sun_color":"#000000","sun_energy":0.00,"exposure":0.11,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#6F8177","bounce_energy":0.002},
+        {"id":"blue_hour","name":"黎明蓝调","start_hour":3.667,"end_hour":5.2,"sun_elevation_min_deg":-18.0,"sun_elevation_max_deg":-0.8,"sky_color":"#293846","sky_energy":0.14,"sun_color":"#000000","sun_energy":0.00,"exposure":0.28,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#6F8177","bounce_energy":0.10},
+        {"id":"sunrise","name":"日出","start_hour":5.2,"end_hour":5.767,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":6.0,"sky_color":"#68757F","sky_energy":0.26,"sun_color":"#E2A784","sun_energy":0.32,"exposure":0.49,"shadow_alpha":0.20,"shadow_softness":0.72,"bounce_color":"#6F8177","bounce_energy":0.10},
+        {"id":"morning","name":"上午","start_hour":5.783,"end_hour":10.483,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":62.6,"sky_color":"#A8B8B4","sky_energy":0.48,"sun_color":"#F4E0C3","sun_energy":0.56,"exposure":0.70,"shadow_alpha":0.32,"shadow_softness":0.50,"bounce_color":"#6F8177","bounce_energy":0.10},
+        {"id":"noon","name":"正午","start_hour":10.5,"end_hour":13.0,"sun_elevation_min_deg":62.6,"sun_elevation_max_deg":62.6,"sky_color":"#B8C6C1","sky_energy":0.56,"sun_color":"#F5E9D5","sun_energy":0.66,"exposure":0.78,"shadow_alpha":0.40,"shadow_softness":0.46,"bounce_color":"#6F8177","bounce_energy":0.10},
+        {"id":"afternoon","name":"下午","start_hour":13.017,"end_hour":17.7,"sun_elevation_min_deg":62.6,"sun_elevation_max_deg":6.0,"sky_color":"#A6B5B1","sky_energy":0.47,"sun_color":"#EED9BA","sun_energy":0.53,"exposure":0.69,"shadow_alpha":0.32,"shadow_softness":0.52,"bounce_color":"#6F8177","bounce_energy":0.10},
+        {"id":"sunset","name":"日落","start_hour":17.717,"end_hour":18.283,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":-0.8,"sky_color":"#69737F","sky_energy":0.25,"sun_color":"#DF9F82","sun_energy":0.29,"exposure":0.47,"shadow_alpha":0.18,"shadow_softness":0.74,"bounce_color":"#6F8177","bounce_energy":0.10},
+        {"id":"dusk","name":"暮色蓝调","start_hour":18.3,"end_hour":19.817,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":-18.0,"sky_color":"#293747","sky_energy":0.13,"sun_color":"#000000","sun_energy":0.00,"exposure":0.27,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#6F8177","bounce_energy":0.10}
       ]
     },
     "summer": {
@@ -54,17 +55,18 @@
       "south_component": 0.05,
       "cloud_coverage": 0.66,
       "cloud_strength": 0.66,
-      "bounce_color": "#1D9B67",
-      "bounce_energy": 0.15,
+      "grade_saturation": 0.99,
+      "bounce_color": "#536D5A",
+      "bounce_energy": 0.10,
       "phases": [
-        {"id":"night","name":"夜间","start_hour":20.883,"end_hour":26.783,"sun_elevation_min_deg":-30.0,"sun_elevation_max_deg":-18.0,"sky_color":"#07142E","sky_energy":0.002,"sun_color":"#000000","sun_energy":0.00,"exposure":0.13,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#1D9B67","bounce_energy":0.002},
-        {"id":"blue_hour","name":"黎明蓝调","start_hour":2.8,"end_hour":4.6,"sun_elevation_min_deg":-18.0,"sun_elevation_max_deg":-0.8,"sky_color":"#153B70","sky_energy":0.20,"sun_color":"#000000","sun_energy":0.00,"exposure":0.34,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#1D9B67","bounce_energy":0.15},
-        {"id":"sunrise","name":"日出","start_hour":4.6,"end_hour":5.217,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":6.0,"sky_color":"#4175B6","sky_energy":0.32,"sun_color":"#FF8755","sun_energy":0.52,"exposure":0.52,"shadow_alpha":0.28,"shadow_softness":0.52,"bounce_color":"#1D9B67","bounce_energy":0.15},
-        {"id":"morning","name":"上午","start_hour":5.233,"end_hour":10.5,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":74.7,"sky_color":"#76D8E6","sky_energy":0.62,"sun_color":"#FFE2A4","sun_energy":0.82,"exposure":0.74,"shadow_alpha":0.48,"shadow_softness":0.30,"bounce_color":"#1D9B67","bounce_energy":0.15},
-        {"id":"noon","name":"正午","start_hour":10.517,"end_hour":13.0,"sun_elevation_min_deg":74.7,"sun_elevation_max_deg":74.7,"sky_color":"#95E8E7","sky_energy":0.72,"sun_color":"#FFFBDE","sun_energy":0.98,"exposure":0.84,"shadow_alpha":0.58,"shadow_softness":0.24,"bounce_color":"#1D9B67","bounce_energy":0.15},
-        {"id":"afternoon","name":"下午","start_hour":13.017,"end_hour":18.433,"sun_elevation_min_deg":74.7,"sun_elevation_max_deg":6.0,"sky_color":"#61CED9","sky_energy":0.58,"sun_color":"#FFD899","sun_energy":0.76,"exposure":0.73,"shadow_alpha":0.46,"shadow_softness":0.34,"bounce_color":"#1D9B67","bounce_energy":0.15},
-        {"id":"sunset","name":"日落","start_hour":18.45,"end_hour":19.067,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":-0.8,"sky_color":"#5C73B2","sky_energy":0.31,"sun_color":"#FF7650","sun_energy":0.45,"exposure":0.50,"shadow_alpha":0.24,"shadow_softness":0.58,"bounce_color":"#1D9B67","bounce_energy":0.15},
-        {"id":"dusk","name":"暮色蓝调","start_hour":19.083,"end_hour":20.867,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":-18.0,"sky_color":"#123A68","sky_energy":0.20,"sun_color":"#000000","sun_energy":0.00,"exposure":0.34,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#1D9B67","bounce_energy":0.15}
+        {"id":"night","name":"夜间","start_hour":20.883,"end_hour":26.783,"sun_elevation_min_deg":-30.0,"sun_elevation_max_deg":-18.0,"sky_color":"#0D1724","sky_energy":0.002,"sun_color":"#000000","sun_energy":0.00,"exposure":0.12,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#536D5A","bounce_energy":0.002},
+        {"id":"blue_hour","name":"黎明蓝调","start_hour":2.8,"end_hour":4.6,"sun_elevation_min_deg":-18.0,"sun_elevation_max_deg":-0.8,"sky_color":"#274151","sky_energy":0.18,"sun_color":"#000000","sun_energy":0.00,"exposure":0.31,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#536D5A","bounce_energy":0.10},
+        {"id":"sunrise","name":"日出","start_hour":4.6,"end_hour":5.217,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":6.0,"sky_color":"#617786","sky_energy":0.30,"sun_color":"#E8A27B","sun_energy":0.48,"exposure":0.54,"shadow_alpha":0.34,"shadow_softness":0.56,"bounce_color":"#536D5A","bounce_energy":0.10},
+        {"id":"morning","name":"上午","start_hour":5.233,"end_hour":10.5,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":74.7,"sky_color":"#A9C4C4","sky_energy":0.56,"sun_color":"#F7E8C9","sun_energy":0.76,"exposure":0.78,"shadow_alpha":0.54,"shadow_softness":0.27,"bounce_color":"#536D5A","bounce_energy":0.10},
+        {"id":"noon","name":"正午","start_hour":10.517,"end_hour":13.0,"sun_elevation_min_deg":74.7,"sun_elevation_max_deg":74.7,"sky_color":"#B8D0CF","sky_energy":0.65,"sun_color":"#FAF3DF","sun_energy":0.90,"exposure":0.86,"shadow_alpha":0.62,"shadow_softness":0.20,"bounce_color":"#536D5A","bounce_energy":0.10},
+        {"id":"afternoon","name":"下午","start_hour":13.017,"end_hour":18.433,"sun_elevation_min_deg":74.7,"sun_elevation_max_deg":6.0,"sky_color":"#A8C3C2","sky_energy":0.54,"sun_color":"#F5E1C1","sun_energy":0.70,"exposure":0.77,"shadow_alpha":0.51,"shadow_softness":0.30,"bounce_color":"#536D5A","bounce_energy":0.10},
+        {"id":"sunset","name":"日落","start_hour":18.45,"end_hour":19.067,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":-0.8,"sky_color":"#5F7381","sky_energy":0.30,"sun_color":"#E59F7B","sun_energy":0.42,"exposure":0.54,"shadow_alpha":0.32,"shadow_softness":0.56,"bounce_color":"#536D5A","bounce_energy":0.10},
+        {"id":"dusk","name":"暮色蓝调","start_hour":19.083,"end_hour":20.867,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":-18.0,"sky_color":"#283F52","sky_energy":0.18,"sun_color":"#000000","sun_energy":0.00,"exposure":0.33,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#536D5A","bounce_energy":0.10}
       ]
     },
     "autumn": {
@@ -78,17 +80,18 @@
       "south_component": 0.30,
       "cloud_coverage": 0.72,
       "cloud_strength": 0.48,
-      "bounce_color": "#C56F2D",
-      "bounce_energy": 0.12,
+      "grade_saturation": 0.90,
+      "bounce_color": "#74675A",
+      "bounce_energy": 0.07,
       "phases": [
-        {"id":"night","name":"夜间","start_hour":18.6,"end_hour":28.4,"sun_elevation_min_deg":-30.0,"sun_elevation_max_deg":-18.0,"sky_color":"#130E27","sky_energy":0.002,"sun_color":"#000000","sun_energy":0.00,"exposure":0.11,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#C56F2D","bounce_energy":0.002},
-        {"id":"blue_hour","name":"黎明蓝调","start_hour":4.417,"end_hour":5.85,"sun_elevation_min_deg":-18.0,"sun_elevation_max_deg":-0.8,"sky_color":"#3C2B59","sky_energy":0.14,"sun_color":"#000000","sun_energy":0.00,"exposure":0.26,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#C56F2D","bounce_energy":0.12},
-        {"id":"sunrise","name":"日出","start_hour":5.85,"end_hour":6.417,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":6.0,"sky_color":"#7F587B","sky_energy":0.27,"sun_color":"#FF7F46","sun_energy":0.34,"exposure":0.46,"shadow_alpha":0.20,"shadow_softness":0.64,"bounce_color":"#C56F2D","bounce_energy":0.12},
-        {"id":"morning","name":"上午","start_hour":6.433,"end_hour":10.333,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":44.9,"sky_color":"#DDBA7A","sky_energy":0.48,"sun_color":"#FFCA67","sun_energy":0.58,"exposure":0.67,"shadow_alpha":0.36,"shadow_softness":0.42,"bounce_color":"#C56F2D","bounce_energy":0.12},
-        {"id":"noon","name":"正午","start_hour":10.35,"end_hour":12.5,"sun_elevation_min_deg":44.9,"sun_elevation_max_deg":44.9,"sky_color":"#EAC57F","sky_energy":0.55,"sun_color":"#FFE198","sun_energy":0.68,"exposure":0.72,"shadow_alpha":0.44,"shadow_softness":0.38,"bounce_color":"#C56F2D","bounce_energy":0.12},
-        {"id":"afternoon","name":"下午","start_hour":12.517,"end_hour":16.567,"sun_elevation_min_deg":44.9,"sun_elevation_max_deg":6.0,"sky_color":"#D7A363","sky_energy":0.45,"sun_color":"#FFB85B","sun_energy":0.52,"exposure":0.63,"shadow_alpha":0.34,"shadow_softness":0.46,"bounce_color":"#C56F2D","bounce_energy":0.12},
-        {"id":"sunset","name":"日落","start_hour":16.583,"end_hour":17.15,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":-0.8,"sky_color":"#8E5468","sky_energy":0.25,"sun_color":"#FF684C","sun_energy":0.30,"exposure":0.43,"shadow_alpha":0.18,"shadow_softness":0.66,"bounce_color":"#C56F2D","bounce_energy":0.12},
-        {"id":"dusk","name":"暮色蓝调","start_hour":17.167,"end_hour":18.583,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":-18.0,"sky_color":"#302642","sky_energy":0.15,"sun_color":"#000000","sun_energy":0.00,"exposure":0.27,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#C56F2D","bounce_energy":0.12}
+        {"id":"night","name":"夜间","start_hour":18.6,"end_hour":28.4,"sun_elevation_min_deg":-30.0,"sun_elevation_max_deg":-18.0,"sky_color":"#111722","sky_energy":0.002,"sun_color":"#000000","sun_energy":0.00,"exposure":0.10,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#74675A","bounce_energy":0.002},
+        {"id":"blue_hour","name":"黎明蓝调","start_hour":4.417,"end_hour":5.85,"sun_elevation_min_deg":-18.0,"sun_elevation_max_deg":-0.8,"sky_color":"#2A3543","sky_energy":0.13,"sun_color":"#000000","sun_energy":0.00,"exposure":0.26,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#74675A","bounce_energy":0.07},
+        {"id":"sunrise","name":"日出","start_hour":5.85,"end_hour":6.417,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":6.0,"sky_color":"#5B6770","sky_energy":0.23,"sun_color":"#D5A179","sun_energy":0.27,"exposure":0.46,"shadow_alpha":0.16,"shadow_softness":0.76,"bounce_color":"#74675A","bounce_energy":0.07},
+        {"id":"morning","name":"上午","start_hour":6.433,"end_hour":10.333,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":44.9,"sky_color":"#A8ADA7","sky_energy":0.39,"sun_color":"#E7D0AC","sun_energy":0.43,"exposure":0.64,"shadow_alpha":0.27,"shadow_softness":0.62,"bounce_color":"#74675A","bounce_energy":0.07},
+        {"id":"noon","name":"正午","start_hour":10.35,"end_hour":12.5,"sun_elevation_min_deg":44.9,"sun_elevation_max_deg":44.9,"sky_color":"#B5B8AF","sky_energy":0.46,"sun_color":"#E8D4B7","sun_energy":0.51,"exposure":0.70,"shadow_alpha":0.32,"shadow_softness":0.58,"bounce_color":"#74675A","bounce_energy":0.07},
+        {"id":"afternoon","name":"下午","start_hour":12.517,"end_hour":16.567,"sun_elevation_min_deg":44.9,"sun_elevation_max_deg":6.0,"sky_color":"#9FA8A4","sky_energy":0.37,"sun_color":"#DFC69F","sun_energy":0.39,"exposure":0.61,"shadow_alpha":0.25,"shadow_softness":0.66,"bounce_color":"#74675A","bounce_energy":0.07},
+        {"id":"sunset","name":"日落","start_hour":16.583,"end_hour":17.15,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":-0.8,"sky_color":"#626A74","sky_energy":0.23,"sun_color":"#D09676","sun_energy":0.24,"exposure":0.45,"shadow_alpha":0.15,"shadow_softness":0.80,"bounce_color":"#74675A","bounce_energy":0.07},
+        {"id":"dusk","name":"暮色蓝调","start_hour":17.167,"end_hour":18.583,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":-18.0,"sky_color":"#293443","sky_energy":0.13,"sun_color":"#000000","sun_energy":0.00,"exposure":0.27,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#74675A","bounce_energy":0.07}
       ]
     },
     "winter": {
@@ -102,17 +105,18 @@
       "south_component": 0.50,
       "cloud_coverage": 0.80,
       "cloud_strength": 0.36,
-      "bounce_color": "#BCE2F2",
-      "bounce_energy": 0.32,
+      "grade_saturation": 0.95,
+      "bounce_color": "#B9C4CE",
+      "bounce_energy": 0.26,
       "phases": [
-        {"id":"night","name":"夜间","start_hour":18.35,"end_hour":29.4,"sun_elevation_min_deg":-30.0,"sun_elevation_max_deg":-18.0,"sky_color":"#0B122A","sky_energy":0.002,"sun_color":"#000000","sun_energy":0.00,"exposure":0.10,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#BCE2F2","bounce_energy":0.002},
-        {"id":"blue_hour","name":"黎明蓝调","start_hour":5.417,"end_hour":6.95,"sun_elevation_min_deg":-18.0,"sun_elevation_max_deg":-0.8,"sky_color":"#203369","sky_energy":0.18,"sun_color":"#000000","sun_energy":0.00,"exposure":0.30,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#BCE2F2","bounce_energy":0.32},
-        {"id":"sunrise","name":"日出","start_hour":6.95,"end_hour":7.583,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":6.0,"sky_color":"#526FA5","sky_energy":0.30,"sun_color":"#FFB178","sun_energy":0.24,"exposure":0.45,"shadow_alpha":0.13,"shadow_softness":0.72,"bounce_color":"#BCE2F2","bounce_energy":0.32},
-        {"id":"morning","name":"上午","start_hour":7.6,"end_hour":10.5,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":31.8,"sky_color":"#A8D5EA","sky_energy":0.52,"sun_color":"#FFE1B0","sun_energy":0.32,"exposure":0.64,"shadow_alpha":0.20,"shadow_softness":0.58,"bounce_color":"#BCE2F2","bounce_energy":0.32},
-        {"id":"noon","name":"正午","start_hour":10.517,"end_hour":12.75,"sun_elevation_min_deg":31.8,"sun_elevation_max_deg":31.8,"sky_color":"#B9DFEE","sky_energy":0.60,"sun_color":"#FFF0CC","sun_energy":0.40,"exposure":0.69,"shadow_alpha":0.24,"shadow_softness":0.55,"bounce_color":"#BCE2F2","bounce_energy":0.32},
-        {"id":"afternoon","name":"下午","start_hour":12.767,"end_hour":16.167,"sun_elevation_min_deg":31.8,"sun_elevation_max_deg":6.0,"sky_color":"#89BFDB","sky_energy":0.49,"sun_color":"#FFD69A","sun_energy":0.28,"exposure":0.58,"shadow_alpha":0.18,"shadow_softness":0.62,"bounce_color":"#BCE2F2","bounce_energy":0.32},
-        {"id":"sunset","name":"日落","start_hour":16.183,"end_hour":16.817,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":-0.8,"sky_color":"#53679D","sky_energy":0.29,"sun_color":"#FF885E","sun_energy":0.18,"exposure":0.40,"shadow_alpha":0.12,"shadow_softness":0.78,"bounce_color":"#BCE2F2","bounce_energy":0.32},
-        {"id":"dusk","name":"暮色蓝调","start_hour":16.833,"end_hour":18.333,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":-18.0,"sky_color":"#192C58","sky_energy":0.18,"sun_color":"#000000","sun_energy":0.00,"exposure":0.29,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#BCE2F2","bounce_energy":0.32}
+        {"id":"night","name":"夜间","start_hour":18.35,"end_hour":29.4,"sun_elevation_min_deg":-30.0,"sun_elevation_max_deg":-18.0,"sky_color":"#0E1726","sky_energy":0.002,"sun_color":"#000000","sun_energy":0.00,"exposure":0.09,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#B9C4CE","bounce_energy":0.002},
+        {"id":"blue_hour","name":"黎明蓝调","start_hour":5.417,"end_hour":6.95,"sun_elevation_min_deg":-18.0,"sun_elevation_max_deg":-0.8,"sky_color":"#26384D","sky_energy":0.16,"sun_color":"#000000","sun_energy":0.00,"exposure":0.29,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#B9C4CE","bounce_energy":0.26},
+        {"id":"sunrise","name":"日出","start_hour":6.95,"end_hour":7.583,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":6.0,"sky_color":"#586A7B","sky_energy":0.25,"sun_color":"#D0AE97","sun_energy":0.19,"exposure":0.46,"shadow_alpha":0.12,"shadow_softness":0.80,"bounce_color":"#B9C4CE","bounce_energy":0.26},
+        {"id":"morning","name":"上午","start_hour":7.6,"end_hour":10.5,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":31.8,"sky_color":"#A2B0BC","sky_energy":0.42,"sun_color":"#E2D6C8","sun_energy":0.27,"exposure":0.62,"shadow_alpha":0.20,"shadow_softness":0.70,"bounce_color":"#B9C4CE","bounce_energy":0.26},
+        {"id":"noon","name":"正午","start_hour":10.517,"end_hour":12.75,"sun_elevation_min_deg":31.8,"sun_elevation_max_deg":31.8,"sky_color":"#AEBCC8","sky_energy":0.50,"sun_color":"#E5DCD2","sun_energy":0.33,"exposure":0.67,"shadow_alpha":0.24,"shadow_softness":0.66,"bounce_color":"#B9C4CE","bounce_energy":0.26},
+        {"id":"afternoon","name":"下午","start_hour":12.767,"end_hour":16.167,"sun_elevation_min_deg":31.8,"sun_elevation_max_deg":6.0,"sky_color":"#9DABBA","sky_energy":0.39,"sun_color":"#DAC8BA","sun_energy":0.24,"exposure":0.58,"shadow_alpha":0.18,"shadow_softness":0.74,"bounce_color":"#B9C4CE","bounce_energy":0.26},
+        {"id":"sunset","name":"日落","start_hour":16.183,"end_hour":16.817,"sun_elevation_min_deg":6.0,"sun_elevation_max_deg":-0.8,"sky_color":"#586674","sky_energy":0.24,"sun_color":"#CF9E8C","sun_energy":0.16,"exposure":0.44,"shadow_alpha":0.11,"shadow_softness":0.84,"bounce_color":"#B9C4CE","bounce_energy":0.26},
+        {"id":"dusk","name":"暮色蓝调","start_hour":16.833,"end_hour":18.333,"sun_elevation_min_deg":-0.8,"sun_elevation_max_deg":-18.0,"sky_color":"#293B4F","sky_energy":0.15,"sun_color":"#000000","sun_energy":0.00,"exposure":0.29,"shadow_alpha":0.00,"shadow_softness":1.00,"bounce_color":"#B9C4CE","bounce_energy":0.26}
       ]
     }
   }

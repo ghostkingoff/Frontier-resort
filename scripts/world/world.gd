@@ -6,16 +6,29 @@ extends Node2D
 signal roof_mode_changed(show_roof: bool)
 signal building_placed(building)
 signal building_removed(building)
+signal building_proxy_geometry_changed(building)
 signal buildings_batch_started
 signal buildings_batch_finished
 signal water_fields_changed
 signal water_level_changed(value: float)
+signal grass_field_ready(load_seconds: float)
 
 const CELL := 32
 const TILESET_PATH := "res://art/generated/spring_ground_tileset.tres"
 const GROUND_LAWN_SOURCE_ID := 3
 const PLAYER_CHARACTER := preload("res://scripts/actors/player_character.gd")
+const LAWN_FIELD_SCRIPT := preload(
+	"res://scripts/world/lawn_field.gd")
+const WASTELAND_FIELD_SCRIPT := preload(
+	"res://scripts/world/wasteland_field.gd")
+const RENDER_CHUNK_MANAGER_SCRIPT := preload(
+	"res://scripts/world/world_render_chunk_manager.gd")
 const PINE_DIR := "res://art/characters/trees/pine/"
+# 角色控制节点位于身体中部，贴图真正脚底在其下方 16px。
+# 地面与建筑只调整 Y-sort 锚点，不移动它们实际绘制的画面。
+const ACTOR_FOOT_SORT_OFFSET_PX := 16.0
+# 地面材质纵向显示高度缩放：1 / sqrt(2)。
+const TEXTURE_Y_COMPRESSION := 0.7071067811865476
 
 # 地面类型：草地 / 荒地（不可通行）、修剪草坪 / 地砖 / 石砖地（可通行）
 const GROUND_WILD := "grass"
@@ -53,11 +66,12 @@ enum ViewMode { ROOF, INTERIOR, GROUND }   # 当前显示层：屋顶 / 屋内 /
 @export var build_area := Rect2i(3, 3, 122, 66)     # 围墙内：x 3~124、y 3~68
 @export var road_row := 72
 
-var ground: TileMapLayer
 var ground_lawn: TileMapLayer
 var ground_path: TileMapLayer
 var ground_misc: TileMapLayer
 var grass_field: GrassField
+var lawn_field
+var wasteland_field
 var water_overlay: TileMapLayer
 var water_surface_overlay: TileMapLayer
 var water_field_texture: ImageTexture
@@ -79,6 +93,8 @@ var buildings_batch_active := false
 var occupancy: Dictionary = {}
 var view_mode: int = ViewMode.ROOF
 var show_roofs := true                  # 兼容旧工具：等价于 view_mode == ROOF
+var building_labels_visible := false
+var visitor_labels_visible := false
 var ground_types: Dictionary = {}      # cell -> 地面类型（不记录就是地图默认的普通草地）
 var water_cells: Dictionary = {}
 var water_body_anchor_by_cell: Dictionary = {}
@@ -98,6 +114,9 @@ var _water_field_dirty := false
 var _water_field_rebuild_queued := false
 var _ground_season_id := ""
 var _grass_occlusion_refresh_queued := false
+var _grass_load_state := "idle"
+var render_chunk_manager: Node
+var _suppress_reachability_refresh := false
 
 
 func _ready() -> void:
@@ -116,16 +135,89 @@ func _ready() -> void:
 		building_removed.connect(_on_grass_occlusion_building_changed)
 	_init_ground_types()
 	_build_ground()
-	if grass_field != null:
-		grass_field.rebuild_from_world(self)
+	if lawn_field != null:
+		lawn_field.rebuild_from_world(self)
+	if wasteland_field != null:
+		wasteland_field.rebuild_from_world(self)
 	_rebuild_water_fields()
 	_build_walls()
 	_scatter_decorations()
 	_spawn_starter_buildings()
-	if grass_field != null:
-		grass_field.rebuild_building_occlusion(self)
 	_spawn_player_avatar()
+	_create_render_chunk_manager()
 	set_process(true)      # 每帧推进店铺灯光
+
+
+func _create_render_chunk_manager() -> void:
+	render_chunk_manager = RENDER_CHUNK_MANAGER_SCRIPT.new()
+	render_chunk_manager.name = "WorldRenderChunks"
+	add_child(render_chunk_manager)
+	render_chunk_manager.configure(self)
+
+
+func is_grass_loaded() -> bool:
+	return _grass_load_state == "ready"
+
+
+func is_grass_loading() -> bool:
+	return _grass_load_state == "loading"
+
+
+func load_grass_sync() -> void:
+	if grass_field == null or _grass_load_state == "ready":
+		return
+	_grass_load_state = "loading"
+	var started := Time.get_ticks_msec()
+	grass_field.configure(grid_size)
+	grass_field.apply_season(_ground_season_id)
+	grass_field.rebuild_from_world(self)
+	grass_field.rebuild_building_occlusion(self)
+	_grass_load_state = "ready"
+	var elapsed := float(Time.get_ticks_msec() - started) / 1000.0
+	print("[GrassField] 同步加载完成 %.2fs" % elapsed)
+	grass_field_ready.emit(elapsed)
+
+
+func begin_grass_loading_async() -> void:
+	if grass_field == null \
+			or _grass_load_state == "loading" \
+			or _grass_load_state == "ready":
+		return
+	_grass_load_state = "loading"
+	var started := Time.get_ticks_msec()
+	print("[GrassField] 开始分帧加载")
+	await grass_field.configure_async(
+		grid_size,
+		self,
+		null,
+		_ground_season_id)
+	if not is_inside_tree():
+		return
+	_grass_load_state = "ready"
+	var elapsed := float(Time.get_ticks_msec() - started) / 1000.0
+	print("[GrassField] 分帧加载完成 %.2fs" % elapsed)
+	grass_field_ready.emit(elapsed)
+
+
+func set_building_labels_visible(enabled: bool) -> void:
+	if building_labels_visible == enabled:
+		return
+	building_labels_visible = enabled
+	for building_value in buildings:
+		var building := building_value as Building
+		if building != null and is_instance_valid(building):
+			building._refresh_label()
+
+
+func set_visitor_labels_visible(enabled: bool) -> void:
+	if visitor_labels_visible == enabled:
+		return
+	visitor_labels_visible = enabled
+	for customer_value in get_tree().get_nodes_in_group("customers"):
+		if customer_value != null and is_instance_valid(customer_value) \
+				and customer_value.has_method(
+					"refresh_visitor_name_visibility"):
+			customer_value.call("refresh_visitor_name_visibility")
 
 
 func _on_ground_season_changed(info: Dictionary) -> void:
@@ -141,7 +233,7 @@ func _on_grass_occlusion_building_changed(_building: Building) -> void:
 
 func _refresh_grass_building_occlusion() -> void:
 	_grass_occlusion_refresh_queued = false
-	if grass_field != null:
+	if grass_field != null and is_grass_loaded():
 		grass_field.rebuild_building_occlusion(self)
 
 
@@ -151,19 +243,12 @@ func _apply_ground_season(season_id: String) -> void:
 		else "spring"
 	var was_winter := _ground_season_id == "winter"
 	_ground_season_id = normalized
-	var lawn_source := ground.tile_set.get_source(
-		GROUND_LAWN_SOURCE_ID) as TileSetAtlasSource \
-		if ground != null and ground.tile_set != null else null
-	if lawn_source != null:
-		var seasonal_path := \
-			"res://art/characters/ground/grass_trimmed/color_%s.png" \
-			% normalized
-		var texture_path := seasonal_path \
-			if ResourceLoader.exists(seasonal_path) \
-			else "res://art/characters/ground/grass_trimmed/color.png"
-		lawn_source.texture = load(texture_path)
 	if grass_field != null:
 		grass_field.apply_season(normalized)
+	if lawn_field != null:
+		lawn_field.apply_season(normalized)
+	if wasteland_field != null:
+		wasteland_field.apply_season(normalized)
 	if was_winter != (_ground_season_id == "winter") \
 			and not water_cells.is_empty():
 		_mark_astar_cells(water_cells.keys())
@@ -206,12 +291,17 @@ func _create_layers() -> void:
 	var shared_tileset: TileSet = null
 	if ResourceLoader.exists(TILESET_PATH):
 		shared_tileset = load(TILESET_PATH)
-	ground = _make_ground_layer("GroundGrass", shared_tileset)
-	ground.visible = false
 	grass_field = GrassField.new()
 	grass_field.name = "GrassField"
 	map_layer_root.add_child(grass_field)
-	grass_field.configure(grid_size)
+	lawn_field = LAWN_FIELD_SCRIPT.new()
+	lawn_field.name = "LawnField"
+	map_layer_root.add_child(lawn_field)
+	lawn_field.configure(grid_size)
+	wasteland_field = WASTELAND_FIELD_SCRIPT.new()
+	wasteland_field.name = "WastelandField"
+	map_layer_root.add_child(wasteland_field)
+	wasteland_field.configure(grid_size)
 	ground_lawn = _make_ground_layer("GroundLawn", shared_tileset)
 	ground_path = _make_ground_layer("GroundPath", shared_tileset)
 	ground_misc = _make_ground_layer("GroundMisc", shared_tileset)
@@ -300,6 +390,9 @@ func _spawn_wall(cell: Vector2i) -> void:
 	s.position = cell_to_world(cell)
 	s.z_index = 0
 	walls_root.add_child(s)
+	s.add_to_group("render_chunk_static")
+	if render_chunk_manager != null:
+		render_chunk_manager.register_static_node(s)
 
 
 func is_wall(cell: Vector2i) -> bool:
@@ -307,7 +400,7 @@ func is_wall(cell: Vector2i) -> bool:
 
 
 func _build_ground() -> void:
-	if ground.tile_set == null:
+	if ground_lawn.tile_set == null:
 		push_warning("[World] 缺少地面 TileSet，先运行 tools/build_tileset.gd 生成。")
 		return
 	for cell in ground_types.keys():
@@ -338,21 +431,23 @@ func _init_ground_types() -> void:
 
 
 func _paint_ground_tile(cell: Vector2i) -> void:
-	if ground.tile_set == null:
+	if ground_lawn.tile_set == null:
 		return
 	var kind := str(ground_types.get(cell, GROUND_WILD))
-	for layer in [ground, ground_lawn, ground_path, ground_misc]:
+	for layer in [ground_lawn, ground_path, ground_misc]:
 		(layer as TileMapLayer).erase_cell(cell)
 	if kind == GROUND_WILD:
 		return
+	if kind == GROUND_LAWN:
+		return
+	if kind == GROUND_WASTELAND:
+		return
 	var tile_cfg := DataRegistry.ground_tile_config(kind)
 	var coords: Array = tile_cfg.get("coords", [3, 3])
-	var target := ground
+	var target := ground_lawn
 	if kind == GROUND_PATH or kind == GROUND_STONE_TILE:
 		target = ground_path
-	elif kind == GROUND_LAWN:
-		target = ground_lawn
-	elif kind == GROUND_DENSE_GRASS or kind == GROUND_WASTELAND:
+	elif kind == GROUND_DENSE_GRASS:
 		target = ground_misc
 	target.set_cell(cell, int(tile_cfg.get("source", 0)),
 		Vector2i(int(coords[0]), int(coords[1])))
@@ -384,8 +479,13 @@ func set_ground(cell: Vector2i, kind: String) -> void:
 	_paint_ground_tile(cell)
 	if removed_water:
 		_refresh_grass_cells_around(cell)
-	elif grass_field != null:
-		grass_field.update_cell_from_world(self, cell)
+	else:
+		if grass_field != null:
+			grass_field.update_cell_from_world(self, cell)
+		if lawn_field != null:
+			lawn_field.update_cell_from_world(self, cell)
+		if wasteland_field != null:
+			wasteland_field.update_cell_from_world(self, cell)
 	_path_cells_cache.clear()
 	_mark_astar_cell(cell)
 
@@ -489,14 +589,17 @@ func clear_water_cell(cell: Vector2i) -> bool:
 
 
 func _refresh_grass_cells_around(cell: Vector2i) -> void:
-	if grass_field == null:
-		return
 	for dy in range(-1, 2):
 		for dx in range(-1, 2):
-			grass_field.update_cell_from_world(
-				self,
-				cell + Vector2i(dx, dy))
-	grass_field.rebuild_regions_around(cell, 1)
+			var nearby := cell + Vector2i(dx, dy)
+			if grass_field != null:
+				grass_field.update_cell_from_world(self, nearby)
+			if lawn_field != null:
+				lawn_field.update_cell_from_world(self, nearby)
+			if wasteland_field != null:
+				wasteland_field.update_cell_from_world(self, nearby)
+	if grass_field != null:
+		grass_field.rebuild_regions_around(cell, 1)
 
 
 # ---------- 可建造水域 ----------
@@ -888,6 +991,9 @@ func spawn_decoration(def: Dictionary, cell: Vector2i) -> Node2D:
 	s.z_index = 0
 	s.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	decor.add_child(s)
+	s.add_to_group("render_chunk_static")
+	if render_chunk_manager != null:
+		render_chunk_manager.register_static_node(s)
 	return s
 
 
@@ -896,6 +1002,7 @@ func _spawn_pine_decoration(cell: Vector2i) -> Node2D:
 	root.name = "PineDecoration"
 	root.position = cell_center(cell) + Vector2(0.0, CELL * 0.5)
 	root.add_to_group("lighting_pines")
+	root.add_to_group("render_chunk_static")
 	decor.add_child(root)
 
 	var sprite := Sprite2D.new()
@@ -906,11 +1013,16 @@ func _spawn_pine_decoration(cell: Vector2i) -> Node2D:
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	sprite.add_to_group("lighting_surface_sprites")
 	root.add_child(sprite)
+	if render_chunk_manager != null:
+		render_chunk_manager.register_static_node(root)
 	return root
 
 
 func _spawn_starter_buildings() -> void:
 	# 初始模式：8 栋常用建筑，门口小路都已经接上主街
+	if SaveManager.new_game_mode == SaveManager.MODE_BUILDING_STRESS:
+		_spawn_building_stress()
+		return
 	if SaveManager.new_game_mode == SaveManager.MODE_FULL_TEST:
 		_spawn_all_buildings()
 		place_building("reception", Vector2i(64, 62))
@@ -1008,6 +1120,143 @@ func _spawn_all_buildings() -> void:
 	print("[World] 完全测试模式：放置建筑 %d 栋（竖路第 %d / %d 列）%s" % [
 		placed.size(), conn_left, conn_right,
 		"" if skipped.is_empty() else "，排不下：%s" % ", ".join(skipped)])
+
+
+func _spawn_building_stress() -> void:
+	_fill_building_stress_ground()
+	_suppress_reachability_refresh = true
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261207
+	var blocked: Dictionary = {}
+	var ids := _full_test_building_ids()
+	ids.sort_custom(func(a, b):
+		var fa: Array = DataRegistry.get_building(a).get(
+			"footprint",
+			[1, 1])
+		var fb: Array = DataRegistry.get_building(b).get(
+			"footprint",
+			[1, 1])
+		var area_a := int(fa[0]) * int(fa[1])
+		var area_b := int(fb[0]) * int(fb[1])
+		if area_a != area_b:
+			return area_a > area_b
+		return str(a) < str(b))
+	var id_cursor := 0
+	var placed := 0
+	var reception := place_building(
+		"reception",
+		Vector2i(64, 62)) as Building
+	if reception != null:
+		placed += 1
+		_mark_building_stress_gap(
+			blocked,
+			reception.cell,
+			reception.footprint,
+			rng.randi_range(1, 3),
+			rng.randi_range(1, 3))
+	for y in range(build_area.position.y, build_area.end.y):
+		for x in range(build_area.position.x, build_area.end.x):
+			var origin := Vector2i(x, y)
+			if occupancy.has(origin) or blocked.has(origin):
+				continue
+			for offset in range(ids.size()):
+				var id := str(ids[(id_cursor + offset) % ids.size()])
+				var data := DataRegistry.get_building(id)
+				var f: Array = data.get("footprint", [1, 1])
+				var footprint := Vector2i(int(f[0]), int(f[1]))
+				if origin.x + footprint.x > build_area.end.x \
+						or origin.y + footprint.y > build_area.end.y:
+					continue
+				if _stress_has_blocked(blocked, origin, footprint):
+					continue
+				if not can_place(origin, footprint):
+					continue
+				var building := place_building(id, origin) as Building
+				if building == null:
+					continue
+				placed += 1
+				id_cursor = (id_cursor + offset + 1) % ids.size()
+				_mark_building_stress_gap(
+					blocked,
+					origin,
+					footprint,
+					rng.randi_range(1, 3),
+					rng.randi_range(1, 3))
+				break
+	_suppress_reachability_refresh = false
+	_reachable_cache.clear()
+	_path_cells_cache.clear()
+	_astar_dirty = true
+	print("[World] 建筑高压测试：铺设石砖 %d 格，放置建筑 %d 栋，间距 1～3 格" % [
+		grid_size.x * grid_size.y,
+		placed,
+	])
+
+
+func _fill_building_stress_ground() -> void:
+	water_cells.clear()
+	water_body_anchor_by_cell.clear()
+	water_body_flow_by_cell.clear()
+	water_cell_count = 0
+	water_body_count = 0
+	ground_types.clear()
+	for y in range(grid_size.y):
+		for x in range(grid_size.x):
+			var cell := Vector2i(x, y)
+			ground_types[cell] = GROUND_STONE_TILE
+			_paint_ground_tile(cell)
+	_path_cells_cache.clear()
+	_reachable_cache.clear()
+	_astar_dirty = true
+	_astar_dirty_cells.clear()
+	_queue_water_field_rebuild()
+	if lawn_field != null:
+		lawn_field.rebuild_from_world(self)
+	if wasteland_field != null:
+		wasteland_field.rebuild_from_world(self)
+
+
+func _stress_has_blocked(
+		blocked: Dictionary,
+		origin: Vector2i,
+		footprint: Vector2i) -> bool:
+	for y in range(origin.y, origin.y + footprint.y):
+		for x in range(origin.x, origin.x + footprint.x):
+			if blocked.has(Vector2i(x, y)):
+				return true
+	return false
+
+
+func _mark_building_stress_gap(
+		blocked: Dictionary,
+		origin: Vector2i,
+		footprint: Vector2i,
+		gap_x: int,
+		gap_y: int) -> void:
+	var ring_min := origin - Vector2i.ONE
+	var ring_max := origin + footprint
+	for y in range(ring_min.y, ring_max.y + 1):
+		for x in range(ring_min.x, ring_max.x + 1):
+			var on_ring := x < origin.x or y < origin.y \
+				or x >= origin.x + footprint.x \
+				or y >= origin.y + footprint.y
+			if not on_ring:
+				continue
+			var cell := Vector2i(x, y)
+			if build_area.has_point(cell):
+				blocked[cell] = true
+	var right_end := origin.x + footprint.x + gap_x
+	for y in range(origin.y, origin.y + footprint.y):
+		for x in range(origin.x + footprint.x, right_end):
+			var cell := Vector2i(x, y)
+			if build_area.has_point(cell):
+				blocked[cell] = true
+	var bottom_end := origin.y + footprint.y + gap_y
+	for y in range(origin.y + footprint.y, bottom_end):
+		for x in range(origin.x, origin.x + footprint.x):
+			var cell := Vector2i(x, y)
+			if build_area.has_point(cell):
+				blocked[cell] = true
 
 
 func _shelf_spot_ok(cell: Vector2i, footprint: Vector2i) -> bool:
@@ -1123,13 +1372,14 @@ func place_building(id: String, cell: Vector2i, level: int = 1) -> Node2D:
 	buildings.append(b)
 	_mark_occupied(cell, footprint, b)
 	_astar_dirty = true
-	# 检查有没有店铺因此连不上主路（新盖的可能没铺路，也可能压断了别人已有的路）
-	var blocked: Array = []
-	for other in buildings:
-		if not building_reachable(other):
-			blocked.append(str(other.data.get("name", "")))
-	if not blocked.is_empty():
-		GameState.notice.emit("这些店连不上主路，客人过不去：%s（用「建造 → 地面」把路铺到门口）" % ", ".join(blocked))
+	if not _suppress_reachability_refresh:
+		# 检查有没有店铺因此连不上主路（新盖的可能没铺路，也可能压断了别人已有的路）
+		var blocked: Array = []
+		for other in buildings:
+			if not building_reachable(other):
+				blocked.append(str(other.data.get("name", "")))
+		if not blocked.is_empty():
+			GameState.notice.emit("这些店连不上主路，客人过不去：%s（用「建造 → 地面」把路铺到门口）" % ", ".join(blocked))
 	building_placed.emit(b)
 	return b
 
@@ -1383,6 +1633,9 @@ func spawn_litter(cell: Vector2i) -> void:
 	s.position = cell_center(cell) + Vector2(randf_range(-8, 8), randf_range(-6, 6))
 	s.z_index = 0
 	litter_root.add_child(s)
+	s.add_to_group("render_chunk_dynamic")
+	if render_chunk_manager != null:
+		render_chunk_manager.register_dynamic_node(s)
 	litter_cells[cell] = s
 
 
@@ -1579,7 +1832,7 @@ func load_data(d: Dictionary) -> void:
 				water_cells[cell] = true
 			else:
 				ground_types[cell] = kind
-		for layer in [ground, ground_lawn, ground_path, ground_misc]:
+		for layer in [ground_lawn, ground_path, ground_misc]:
 			(layer as TileMapLayer).clear()
 		for cell in ground_types.keys():
 			_paint_ground_tile(cell)
@@ -1594,8 +1847,12 @@ func load_data(d: Dictionary) -> void:
 					water_cells[Vector2i(
 						int(cell_arr[0]),
 						int(cell_arr[1]))] = true
-	if grass_field != null:
+	if grass_field != null and is_grass_loaded():
 		grass_field.rebuild_from_world(self)
+	if lawn_field != null:
+		lawn_field.rebuild_from_world(self)
+	if wasteland_field != null:
+		wasteland_field.rebuild_from_world(self)
 	_astar_dirty = true
 	for entry in d.get("buildings", []):
 		var cell_arr: Array = entry.get("cell", [0, 0])

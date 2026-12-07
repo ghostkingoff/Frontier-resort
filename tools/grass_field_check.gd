@@ -149,7 +149,7 @@ func _ready() -> void:
 		if test_camera != null:
 			var visible_rect := field._camera_world_rect(test_camera)
 			var full_lod_active := test_camera.zoom.x \
-				>= field.profile.lod_near_zoom
+				>= field.profile.lod_full_zoom
 			for lane_key_value in field.get("_chunks"):
 				var lane_key: Vector2i = lane_key_value
 				var lane := field.get("_chunks")[lane_key] as MultiMeshInstance2D
@@ -174,6 +174,35 @@ func _ready() -> void:
 						"grass_offscreen_rect") == null:
 				push_error("[grass-field-check] density mask uniforms missing")
 				failed += 1
+		var lod_test_zooms := [2.8, 1.3, 1.0, 0.71, 0.7]
+		var lod_expected := [1.0, 0.75, 0.5, 0.25, 0.0]
+		for index in range(lod_test_zooms.size()):
+			var actual_ratio := field._lod_instance_ratio(
+				float(lod_test_zooms[index]))
+			if not is_equal_approx(
+					actual_ratio,
+					float(lod_expected[index])):
+				push_error(
+					"[grass-field-check] four-stage LOD ratio is wrong")
+				failed += 1
+				break
+		var zero_lod_applied := false
+		var restore_ratio := 1.0
+		if test_camera != null:
+			restore_ratio = field._lod_instance_ratio(test_camera.zoom.x)
+		for lane_value in field.get("_chunks").values():
+			var lane := lane_value as MultiMeshInstance2D
+			if lane == null or lane.multimesh == null \
+					or lane.multimesh.instance_count <= 0:
+				continue
+			field._apply_chunk_lod(lane, 0.0)
+			zero_lod_applied = lane.multimesh.visible_instance_count == 0
+			field._apply_chunk_lod(lane, restore_ratio)
+			lane.set_meta("render_ratio", restore_ratio)
+			break
+		if not zero_lod_applied:
+			push_error("[grass-field-check] zero grass LOD still draws blades")
+			failed += 1
 		if not is_equal_approx(field.profile.blade_height_max_px, 24.0) \
 				or not is_equal_approx(
 					field.profile.wind_amplitude_px,
@@ -187,6 +216,18 @@ func _ready() -> void:
 			if lane.get_parent() != world.outdoor_sort:
 				push_error("[grass-field-check] grass lane is not Y-sorted")
 				failed += 1
+			var lane_key_text := lane.name.trim_prefix("GrassLane_")
+			var lane_parts := lane_key_text.split("_")
+			if lane_parts.size() == 2:
+				var lane_y := int(lane_parts[1])
+				var expected_lane_y := (
+					float(lane_y) * field.LANE_HEIGHT_PX
+						+ field.LANE_HEIGHT_PX * 0.5
+						- World.ACTOR_FOOT_SORT_OFFSET_PX)
+				if not is_equal_approx(lane.position.y, expected_lane_y):
+					push_error(
+						"[grass-field-check] grass foot-sort anchor is wrong")
+					failed += 1
 			break
 		for building_value in world.buildings:
 			var building := building_value as Building
@@ -197,6 +238,15 @@ func _ready() -> void:
 					or building.roof_sort_proxy.get_parent() \
 						!= world.outdoor_sort:
 				push_error("[grass-field-check] building foot sort proxy is wrong")
+				failed += 1
+			var expected_roof_y := building.global_position.y \
+				+ building.wall_foot_offset_y() \
+				- World.ACTOR_FOOT_SORT_OFFSET_PX
+			if not is_equal_approx(
+					building.roof_sort_proxy.global_position.y,
+					expected_roof_y):
+				push_error(
+					"[grass-field-check] building foot-sort anchor is wrong")
 				failed += 1
 			break
 		var terrain_mask_verified := false
@@ -232,7 +282,55 @@ func _ready() -> void:
 		var spring := main.get_node_or_null(
 			"SpringWorldLighting") as SpringWorldLighting
 		if spring != null:
+			var season_document: Dictionary = \
+				spring.season_light_profile.document
+			var season_sources: Dictionary = season_document.get(
+				"seasons",
+				{})
+			var autumn_source: Dictionary = season_sources.get("autumn", {})
+			if float(autumn_source.get("grade_saturation", 1.0)) >= 1.0:
+				push_error(
+					"[grass-field-check] autumn saturation was not reduced")
+				failed += 1
+			var summer_source: Dictionary = season_sources.get("summer", {})
+			var summer_phases: Array = summer_source.get("phases", [])
+			var summer_noon: Dictionary = {}
+			for phase_value in summer_phases:
+				var phase: Dictionary = phase_value
+				if str(phase.get("id", "")) == "noon":
+					summer_noon = phase
+					break
+			if float(summer_noon.get("sun_energy", 0.0)) < 0.88 \
+					or float(summer_noon.get("shadow_alpha", 0.0)) < 0.60:
+				push_error(
+					"[grass-field-check] summer sun/shadow tuning is stale")
+				failed += 1
 			var night_state := spring._sample_light_state(1.0)
+			var lamp: Building = null
+			for building_value in world.buildings:
+				var existing_lamp := building_value as Building
+				if existing_lamp != null and existing_lamp.id == "street_lamp":
+					lamp = existing_lamp
+					break
+			if lamp == null:
+				for y in range(
+						world.build_area.position.y,
+						world.build_area.end.y):
+					for x in range(
+							world.build_area.position.x,
+							world.build_area.end.x):
+						var candidate := Vector2i(x, y)
+						if world.can_place(candidate, Vector2i.ONE):
+							lamp = world.place_building(
+								"street_lamp",
+								candidate) as Building
+							break
+					if lamp != null:
+						break
+			if lamp != null and spring.camera != null:
+				spring.camera.position = lamp.global_position \
+					+ Vector2(16.0, 16.0)
+				spring.camera.force_update_scroll()
 			var lamp_state := spring._update_lamp_state(
 				1.0,
 				float(night_state.get("sun_energy", 0.0)))
@@ -241,15 +339,51 @@ func _ready() -> void:
 				spring._sun_to_screen_direction(1.0),
 				lamp_state,
 				0.0,
-				1.0)
-			var base_light_count := int(
+				1.0,
+				true)
+			var base_world_lightmap: Variant = \
 				field.base_material.get_shader_parameter(
-					"local_light_count"))
-			var blade_light_count := int(
+					"world_lamp_lightmap")
+			var blade_world_lightmap: Variant = \
 				field.blade_material.get_shader_parameter(
-					"local_light_count"))
-			if base_light_count <= 0 or blade_light_count <= 0:
-				push_error("[grass-field-check] grass lost local light data")
+					"world_lamp_lightmap")
+			var base_world_energy := float(
+				field.base_material.get_shader_parameter(
+					"world_lamp_energy"))
+			var blade_world_energy := float(
+				field.blade_material.get_shader_parameter(
+					"world_lamp_energy"))
+			if base_world_lightmap == null or blade_world_lightmap == null \
+					or base_world_energy <= 0.0 \
+					or blade_world_energy <= 0.0:
+				push_error(
+					"[grass-field-check] grass lost world lamp lightmap")
+				failed += 1
+			for grass_material in [
+				field.get_base_material(),
+				field.get_blade_material(),
+			]:
+				if grass_material.get_shader_parameter(
+						"sun_shadow_texture") == null \
+						or grass_material.get_shader_parameter(
+							"detail_sun_shadow_texture") == null \
+						or grass_material.get_shader_parameter(
+							"player_sun_shadow_texture") == null:
+					push_error(
+						"[grass-field-check] grass shadow textures missing")
+					failed += 1
+			if field.get_base_material().get_shader_parameter(
+					"rain_noise_texture") == null \
+					or field.get_base_material().get_shader_parameter(
+						"water_reflection_texture") == null:
+				push_error("[grass-field-check] grass rain uniforms missing")
+				failed += 1
+			if not is_equal_approx(
+					float(field.get_base_material().get_shader_parameter(
+						"texture_y_compression")),
+					World.TEXTURE_Y_COMPRESSION):
+				push_error(
+					"[grass-field-check] grass texture squash is wrong")
 				failed += 1
 		if field.blade_atlas != null:
 			DirAccess.make_dir_recursive_absolute("res://.tmp/grass_field")
@@ -260,8 +394,175 @@ func _ready() -> void:
 				atlas.get_height(),
 				error_string(error),
 			])
-	if world.ground != null and world.ground.visible:
-		push_error("[grass-field-check] old wild grass TileMap is still visible")
+	var lawn: Node = world.lawn_field
+	if lawn == null:
+		push_error("[grass-field-check] continuous lawn field missing")
+		failed += 1
+	else:
+		var lawn_cell := Vector2i(-9999, -9999)
+		for y in range(
+				world.build_area.position.y,
+				world.build_area.end.y):
+			for x in range(
+					world.build_area.position.x,
+					world.build_area.end.x - 1):
+				var cell := Vector2i(x, y)
+				if world.occupancy.has(cell) or world.is_wall(cell) \
+						or world.is_water_cell(cell) \
+						or world.occupancy.has(cell + Vector2i.RIGHT) \
+						or world.is_wall(cell + Vector2i.RIGHT) \
+						or world.is_water_cell(cell + Vector2i.RIGHT):
+					continue
+				lawn_cell = cell
+				break
+			if lawn_cell.x != -9999:
+				break
+		if lawn_cell.x == -9999:
+			push_error("[grass-field-check] no lawn probe cells found")
+			failed += 1
+		else:
+			var original_left := world.ground_type(lawn_cell)
+			var original_right := world.ground_type(
+				lawn_cell + Vector2i.RIGHT)
+			world.set_ground(lawn_cell, World.GROUND_LAWN)
+			world.set_ground(
+				lawn_cell + Vector2i.RIGHT,
+				World.GROUND_LAWN)
+			if not lawn.call("is_cell_eligible", lawn_cell) \
+					or not lawn.call("is_cell_eligible",
+						lawn_cell + Vector2i.RIGHT) \
+					or not world.is_walkable(lawn_cell):
+				push_error(
+					"[grass-field-check] continuous lawn mask is wrong")
+				failed += 1
+			if world.ground_lawn.get_cell_source_id(lawn_cell) != -1:
+				push_error(
+					"[grass-field-check] legacy lawn tile still drawn")
+				failed += 1
+			var lawn_material: ShaderMaterial = lawn.call(
+				"get_field_material")
+			if lawn_material == null \
+					or lawn_material.get_shader_parameter(
+						"field_noise_texture") == null \
+					or lawn_material.get_shader_parameter(
+						"eligibility_mask") == null \
+					or not is_equal_approx(
+						float(lawn_material.get_shader_parameter(
+							"texture_y_compression")),
+						World.TEXTURE_Y_COMPRESSION):
+				push_error(
+					"[grass-field-check] lawn material is incomplete")
+				failed += 1
+			lawn.call("apply_season", "autumn")
+			var autumn_mid: Color = lawn_material.get_shader_parameter(
+				"lawn_mid")
+			lawn.call("apply_season", "spring")
+			var spring_mid: Color = lawn_material.get_shader_parameter(
+				"lawn_mid")
+			if autumn_mid.is_equal_approx(spring_mid):
+				push_error(
+					"[grass-field-check] lawn palette is not seasonal")
+				failed += 1
+			var spring_lighting := main.get_node_or_null(
+				"SpringWorldLighting") as SpringWorldLighting
+			if spring_lighting != null \
+					and (not spring_lighting.ground_materials.has(
+							lawn_material) \
+						or float(lawn_material.get_shader_parameter(
+							"grass_noise_shadow_strength")) <= 0.0):
+				push_error(
+					"[grass-field-check] lawn lighting material missing")
+				failed += 1
+			world.set_ground(lawn_cell, original_left)
+			world.set_ground(
+				lawn_cell + Vector2i.RIGHT,
+				original_right)
+	var wasteland: Node = world.wasteland_field
+	if wasteland == null:
+		push_error("[grass-field-check] continuous wasteland field missing")
+		failed += 1
+	else:
+		var wasteland_cell := Vector2i(-9999, -9999)
+		for y in range(
+				world.build_area.position.y,
+				world.build_area.end.y):
+			for x in range(
+					world.build_area.position.x,
+					world.build_area.end.x - 1):
+				var cell := Vector2i(x, y)
+				if world.occupancy.has(cell) or world.is_wall(cell) \
+						or world.is_water_cell(cell) \
+						or world.occupancy.has(cell + Vector2i.RIGHT) \
+						or world.is_wall(cell + Vector2i.RIGHT) \
+						or world.is_water_cell(cell + Vector2i.RIGHT):
+					continue
+				wasteland_cell = cell
+				break
+			if wasteland_cell.x != -9999:
+				break
+		if wasteland_cell.x == -9999:
+			push_error("[grass-field-check] no wasteland probe cells found")
+			failed += 1
+		else:
+			var original_left := world.ground_type(wasteland_cell)
+			var original_right := world.ground_type(
+				wasteland_cell + Vector2i.RIGHT)
+			world.set_ground(wasteland_cell, World.GROUND_WASTELAND)
+			world.set_ground(
+				wasteland_cell + Vector2i.RIGHT,
+				World.GROUND_WASTELAND)
+			if not wasteland.call("is_cell_eligible", wasteland_cell) \
+					or not wasteland.call("is_cell_eligible",
+						wasteland_cell + Vector2i.RIGHT):
+				push_error(
+					"[grass-field-check] wasteland cells are not continuous")
+				failed += 1
+			if world.ground_misc.get_cell_source_id(
+					wasteland_cell) != -1:
+				push_error(
+					"[grass-field-check] legacy wasteland tile still drawn")
+				failed += 1
+			var wasteland_material: ShaderMaterial = wasteland.call(
+				"get_field_material")
+			if wasteland_material == null \
+					or wasteland_material.get_shader_parameter(
+						"field_noise_texture") == null \
+					or wasteland_material.get_shader_parameter(
+						"eligibility_mask") == null:
+				push_error(
+					"[grass-field-check] wasteland material is incomplete")
+				failed += 1
+			if not is_equal_approx(
+					float(wasteland_material.get_shader_parameter(
+						"texture_y_compression")),
+					World.TEXTURE_Y_COMPRESSION):
+				push_error(
+					"[grass-field-check] wasteland texture squash is wrong")
+				failed += 1
+			wasteland.call("apply_season", "autumn")
+			var autumn_mid: Color = wasteland_material.get_shader_parameter(
+				"soil_mid")
+			wasteland.call("apply_season", "spring")
+			var spring_mid: Color = wasteland_material.get_shader_parameter(
+				"soil_mid")
+			if autumn_mid.is_equal_approx(spring_mid):
+				push_error(
+					"[grass-field-check] wasteland palette is not seasonal")
+				failed += 1
+			var spring_lighting := main.get_node_or_null(
+				"SpringWorldLighting") as SpringWorldLighting
+			if spring_lighting != null \
+					and not spring_lighting.ground_materials.has(
+						wasteland_material):
+				push_error(
+					"[grass-field-check] wasteland lighting material missing")
+				failed += 1
+			world.set_ground(wasteland_cell, original_left)
+			world.set_ground(
+				wasteland_cell + Vector2i.RIGHT,
+				original_right)
+	if world.get_node_or_null("MapLayer/GroundGrass") != null:
+		push_error("[grass-field-check] legacy GroundGrass layer still exists")
 		failed += 1
 	print("[grass-field-check] result: %s (failed %d)" % [
 		"PASS" if failed == 0 else "FAIL",

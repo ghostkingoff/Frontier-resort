@@ -80,6 +80,13 @@ func _ready() -> void:
 	_build_settlement(ui_root)
 	_build_pause_menu(ui_root)
 	_build_hide_button(root)
+	if build_panel != null:
+		build_panel.visibility_changed.connect(
+			_on_build_panel_visibility_changed)
+	if visitor_panel != null \
+			and visitor_panel.has_signal("panel_visibility_changed"):
+		visitor_panel.panel_visibility_changed.connect(
+			_on_visitor_panel_visibility_changed)
 
 	GameState.money_changed.connect(_on_money_changed)
 	GameState.day_changed.connect(_on_day_changed)
@@ -107,6 +114,16 @@ func _ready() -> void:
 
 func _on_build_selection_changed(_what: String) -> void:
 	_refresh_build_status()
+
+
+func _on_build_panel_visibility_changed() -> void:
+	if world != null:
+		world.call("set_building_labels_visible", build_panel.visible)
+
+
+func _on_visitor_panel_visibility_changed(is_visible: bool) -> void:
+	if world != null:
+		world.call("set_visitor_labels_visible", is_visible)
 
 
 func _on_build_mode_building_clicked(building: Building) -> void:

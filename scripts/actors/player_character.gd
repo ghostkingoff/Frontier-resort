@@ -8,7 +8,6 @@ signal use_reception_requested     # 在厅外按 F：请求「回到招待厅�
 const SPEED := 96.0                # 走动速度（像素/游戏秒，比顾客稍快一点）
 const BIKE_HOURS := 2.0            # 共享单车加速持续几游戏小时（玩家免费骑）
 const BIKE_SPEED_MULT := 2.2
-const LABEL_TEXT := "玩家"
 const INTERACT_RANGE := 96.0       # 在厅外离门口多近才能按 F（像素）
 # 碰撞框：只盖下半身（脚部）。俯视角下往上走时上半身允许越出格子；
 # 往下走时脚不会伸进不可行走的地砖——框的下边界贴到交界线就停。
@@ -27,7 +26,6 @@ var world: Node2D = null
 var sprite: Sprite2D
 var walk_texture: Texture2D
 var idle_texture: Texture2D
-var label: Label
 var surface_material: ShaderMaterial
 var walk_normal_texture: Texture2D
 var walk_specular_texture: Texture2D
@@ -55,7 +53,6 @@ func setup(world_ref: Node2D) -> void:
 	add_to_group("player_avatar")
 	add_to_group("actors")
 	_build_sprite()
-	_build_label()
 	reset_to_reception()
 
 
@@ -114,19 +111,6 @@ func _build_sprite() -> void:
 		_activate_surface_set("walk", walk_normal_texture,
 			walk_specular_texture, walk_occlusion_texture)
 	add_child(sprite)
-
-
-func _build_label() -> void:
-	label = Label.new()
-	label.text = LABEL_TEXT
-	label.add_theme_font_size_override("font_size", 18)
-	label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.72, 0.95))
-	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	label.add_theme_constant_override("outline_size", 4)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.position = Vector2(-36, -64)      # 新角色更高，标签抬高一点，别压到头发
-	label.size = Vector2(72, 22)
-	add_child(label)
 
 
 func set_controlled(on: bool) -> void:

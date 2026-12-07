@@ -127,7 +127,10 @@ void fragment() {
 		0.0,
 		1.0));
 	vec3 lit = blade_color
-		* grass_surface_light(v_world_root, light_normal)
+		* grass_surface_light(
+			v_world_root,
+			light_normal,
+			SCREEN_UV)
 		* exposure;
 	COLOR = vec4(lit, blade.a);
 }
