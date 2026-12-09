@@ -4,6 +4,7 @@ render_mode unshaded;
 #include "res://shaders/grass_field/grass_lighting.gdshaderinc"
 #include "res://shaders/lighting_v2/snow_cover.gdshaderinc"
 #include "res://shaders/lighting_v2/rain_ground.gdshaderinc"
+#include "res://shaders/lighting_v2/sky_reflection.gdshaderinc"
 
 uniform sampler2D field_noise_texture : filter_linear, repeat_disable;
 uniform sampler2D eligibility_mask : filter_nearest, repeat_disable;
@@ -174,18 +175,71 @@ void fragment() {
 	float rain_puddle = rain_puddle_fields.x;
 	float rain_inner = rain_puddle_fields.y;
 	float rain_shore = clamp(rain_puddle - rain_inner, 0.0, 1.0);
-	vec3 rain_reflection = texture(
+	vec4 view_reflection_sample = texture(
 		water_reflection_texture,
-		SCREEN_UV).rgb;
-	vec3 wet_surface = lit * mix(1.0, 0.84, rain_intensity);
+		SCREEN_UV);
+	vec3 view_reflection = view_reflection_sample.rgb;
+	float view_reflection_alpha = view_reflection_sample.a;
+	float puddle_depth = clamp(rain_inner, 0.0, 1.0);
+	float slush_mix = smoothstep(0.05, 0.75, snow_slush_amount);
+	vec3 puddle_tint = mix(
+		sky_water_shallow_tint,
+		sky_water_deep_tint,
+		puddle_depth);
+	puddle_tint = mix(
+		puddle_tint,
+		sky_water_snowmelt_tint,
+		slush_mix);
+	float puddle_strength = mix(
+		mix(
+			sky_water_shallow_strength,
+			sky_water_deep_strength,
+			puddle_depth),
+		sky_water_snowmelt_strength,
+		slush_mix);
+	float puddle_blur = mix(
+		mix(
+			sky_water_shallow_blur,
+			sky_water_deep_blur,
+			puddle_depth),
+		sky_water_snowmelt_blur,
+		slush_mix);
+	float puddle_contrast = mix(
+		mix(
+			sky_water_shallow_contrast,
+			sky_water_deep_contrast,
+			puddle_depth),
+		sky_water_snowmelt_contrast,
+		slush_mix);
+	float puddle_wave = mix(
+		mix(
+			sky_water_shallow_wave,
+			sky_water_deep_wave,
+			puddle_depth),
+		sky_water_snowmelt_wave,
+		slush_mix);
+	vec3 sky_reflection = build_sky_reflection(
+		world_position,
+		SCREEN_UV,
+		puddle_tint,
+		puddle_strength,
+		puddle_blur,
+		puddle_contrast,
+		puddle_wave,
+		view_reflection,
+		sky_reflect_view_reflection_mix
+			* view_reflection_alpha);
+	vec3 wet_surface = lit * mix(
+		1.0,
+		0.84,
+		max(rain_intensity, rain_wetness));
 	vec3 puddle_surface = mix(
 		wet_surface * mix(0.46, 0.20, rain_inner),
-		rain_reflection,
+		sky_reflection,
 		mix(0.36, 0.76, rain_inner));
 	puddle_surface += sky_color * rain_shore * 0.06;
 	float puddle_alpha = rain_puddle
 		* clamp(0.32 + rain_inner * 0.42, 0.0, 0.79);
 	lit = mix(wet_surface, puddle_surface, puddle_alpha);
-	lit += sky_color * rain_splash_mask(world_position) * 0.05;
 	COLOR = vec4(lit, 1.0);
 }

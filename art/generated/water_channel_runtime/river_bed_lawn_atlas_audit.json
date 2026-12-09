@@ -1,0 +1,18 @@
+{
+	"output": "res://art/generated/water_channel_runtime/river_bed_lawn_atlas.png",
+	"palette": {
+		"dark": "418936",
+		"light": "80c153",
+		"mid": "60a83f",
+		"tip": "9ad46c"
+	},
+	"preserved_bank_or_line_pixels": 3783,
+	"replaced_bed_pixels": 4048,
+	"size": [
+		128,
+		128
+	],
+	"snow_enabled": false,
+	"source": "res://art/generated/water_channel_runtime/river_bed_atlas_runtime.png",
+	"tile_size": 32
+}

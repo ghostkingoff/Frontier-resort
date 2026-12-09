@@ -99,6 +99,7 @@ func save_game(slot: int = -1) -> bool:
 		"world": world.save_data() if world and world.has_method("save_data") else {},
 		"weather": {
 			"world": WorldWeather.to_dict(),
+			"wind": WindField.to_dict(),
 			"visuals": spring_lighting.weather_visual_state_to_dict()
 				if spring_lighting != null else {},
 		},
@@ -141,6 +142,7 @@ func apply_save(data: Dictionary) -> void:
 		world.load_data(data.get("world", {}))
 	var weather_saved: Variant = data.get("weather", {})
 	var world_weather_saved: Dictionary = {}
+	var wind_saved: Dictionary = {}
 	var visual_weather_saved: Dictionary = {}
 	if weather_saved is Dictionary:
 		var world_weather_value: Variant = (weather_saved as Dictionary).get(
@@ -149,12 +151,19 @@ func apply_save(data: Dictionary) -> void:
 		var visual_weather_value: Variant = (weather_saved as Dictionary).get(
 			"visuals",
 			{})
+		var wind_value: Variant = (weather_saved as Dictionary).get(
+			"wind",
+			{})
 		if world_weather_value is Dictionary:
 			world_weather_saved = world_weather_value as Dictionary
 		if visual_weather_value is Dictionary:
 			visual_weather_saved = visual_weather_value as Dictionary
+		if wind_value is Dictionary:
+			wind_saved = wind_value as Dictionary
 	# 旧存档没有天气字段时也会进入这里：清掉当前运行态并按当天重新生成。
 	WorldWeather.apply_dict(world_weather_saved)
+	if not wind_saved.is_empty():
+		WindField.apply_dict(wind_saved)
 	var spring_lighting := _weather_visual_node(world)
 	if spring_lighting != null:
 		spring_lighting.apply_weather_visual_state(visual_weather_saved)

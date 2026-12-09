@@ -9,6 +9,8 @@ uniform vec2 snow_cover_offset_px = vec2(0.0);
 uniform float snow_cover_pixel_size_px = 4.0;
 uniform float snow_cover_y_compression : hint_range(1.0, 2.5) = 1.414214;
 uniform vec3 snow_cover_color : source_color = vec3(0.86, 0.93, 0.96);
+uniform vec3 snow_slush_color : source_color = vec3(0.62, 0.68, 0.68);
+uniform float snow_slush_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float snow_surface_scale : hint_range(0.0, 1.0) = 0.0;
 uniform float snow_surface_top_gate_strength : hint_range(0.0, 1.0) = 0.0;
 uniform float snow_surface_local_uv_mix : hint_range(0.0, 1.0) = 0.0;
@@ -120,7 +122,11 @@ vec3 apply_snow_cover(
 		0.0,
 		1.0);
 	float relief_brightness = mix(0.72, 1.08, snow_relief);
-	vec3 shaded_snow = snow_cover_color * mix(
+	vec3 snow_color = mix(
+		snow_cover_color,
+		snow_slush_color,
+		clamp(snow_slush_amount, 0.0, 1.0));
+	vec3 shaded_snow = snow_color * mix(
 		1.0,
 		relief_brightness,
 		clamp(snow_normal_shading_strength, 0.0, 1.0));

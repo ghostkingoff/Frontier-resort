@@ -1,4 +1,5 @@
 extends Node
+## Run: godot --headless --path . res://tools/async_grass_load_check.tscn -- --force-async-grass
 
 const MAIN_SCENE := preload("res://scenes/main.tscn")
 
@@ -37,9 +38,9 @@ func _ready() -> void:
 				field.get_blade_material()):
 		_fail("grass materials were not registered after async load")
 		return
-	var fade_waited := 0
-	while main.get_node_or_null("EntryFade") != null and fade_waited < 240:
-		fade_waited += 1
+	var fade_deadline := Time.get_ticks_msec() + 5000
+	while main.get_node_or_null("EntryFade") != null \
+			and Time.get_ticks_msec() < fade_deadline:
 		await get_tree().process_frame
 	var fade_finished := main.get_node_or_null("EntryFade") == null
 	var passed := fade_at_start \

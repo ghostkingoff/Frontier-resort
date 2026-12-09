@@ -6,7 +6,7 @@
 [ext_resource type="Texture2D" path="res://art/characters/ground/grass_trimmed/color.png" id="4_d2ri0"]
 [ext_resource type="Texture2D" path="res://art/placeholders/tiles/ninja_wasteland_2x.png" id="5_n5ckv"]
 [ext_resource type="Texture2D" path="res://art/generated/water_tutorial_no_bank/water_bed_no_bank.png" id="6_s5a4u"]
-[ext_resource type="Texture2D" path="res://art/generated/water_channel_runtime/river_bed_atlas_runtime.png" id="7_6wsv7"]
+[ext_resource type="Texture2D" path="res://art/generated/water_channel_runtime/river_bed_lawn_atlas.png" id="7_6wsv7"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_w576w"]
 texture = ExtResource("1_gq4at")

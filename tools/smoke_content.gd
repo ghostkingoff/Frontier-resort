@@ -53,7 +53,13 @@ func run() -> void:
 		and int(pine_data.get("cost", 0)) == 100 \
 		and str(pine_data.get("category", "")) == "landscape" \
 		and not bool(pine_data.get("show_label", true)) \
-		and bool(pine_data.get("always_visible", false))
+		and bool(pine_data.get("always_visible", false)) \
+		and str(pine_data.get("sprite_layers", {}).get(
+			"wall", "")).ends_with("/layers/wall.png") \
+		and str(pine_data.get("sprite_layers", {}).get(
+			"roof", "")).ends_with("/layers/roof.png") \
+		and float(pine_data.get("sprite_layers", {}).get(
+			"foliage_wind_strength_px", 0.0)) > 0.0
 	checks.append("景观分类与松树配置：%s（%s）" % [
 		str(pine_config_ok),
 		str(pine_data.get("sprite_layers", {}).get("shadow_proxy", "")),
@@ -87,6 +93,19 @@ func run() -> void:
 			str(pine_visible_all_modes),
 			str(pine_building.label != null and not pine_building.label.visible),
 			str(pine_meta.get("snow_layer_kind", "")),
+		])
+		var pine_roof_material := pine_building.roof_texture.material \
+			as ShaderMaterial if pine_building.roof_texture != null else null
+		var pine_wind_ok := pine_roof_material != null \
+			and bool(pine_roof_material.get_shader_parameter(
+				"foliage_wind_enabled")) \
+			and float(pine_roof_material.get_shader_parameter(
+				"foliage_wind_strength_px")) > 0.0 \
+			and pine_building.wall_texture != null \
+			and pine_building.roof_texture != null \
+			and pine_building.wall_texture.texture != pine_building.roof_texture.texture
+		checks.append("松树树干/枝叶分层与共享风场：%s" % [
+			str(pine_wind_ok),
 		])
 	var hud_node: Node = world.get_parent().get_node_or_null("HUD")
 	if hud_node != null:

@@ -11,6 +11,7 @@ var showroom_holder: Node2D
 var view_mode := ""      # shelves = 把镜头对准货架区（完全测试模式用）｜ janitor = 保洁工人
 var janitor_cam_target: Node2D = null
 var grass_footline_marker: Line2D = null
+var pine_sort_building: Building = null
 
 
 func _ready() -> void:
@@ -72,6 +73,14 @@ func _ready() -> void:
 		await _setup_async_entry_scene()
 	elif view_mode == "cloud_shadow":
 		await _setup_cloud_shadow_scene()
+	elif view_mode == "build_preview":
+		await _setup_build_preview_scene()
+	elif view_mode == "water_preview":
+		await _setup_water_preview_scene()
+	elif view_mode == "footprint_ground":
+		await _setup_footprint_ground_scene()
+	elif view_mode == "pine_sort":
+		await _setup_pine_sort_scene()
 	elif view_mode == "lamp_cache":
 		await _setup_lamp_cache_scene()
 
@@ -276,6 +285,148 @@ func _setup_cloud_shadow_scene() -> void:
 		lighting.set_process(false)
 
 
+func _setup_build_preview_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(1.6, 1.6)
+	_set_hour(10.0)
+	var footprint := Vector2i(6, 4)
+	var target_cell := Vector2i(-1, -1)
+	for y in range(
+			scene_world.build_area.position.y,
+			scene_world.build_area.end.y - footprint.y):
+		for x in range(
+				scene_world.build_area.position.x,
+				scene_world.build_area.end.x - footprint.x):
+			var candidate := Vector2i(x, y)
+			if scene_world.can_place(candidate, footprint):
+				target_cell = candidate
+				break
+		if target_cell.x >= 0:
+			break
+	if target_cell.x < 0:
+		get_tree().quit(1)
+		return
+	camera.position = scene_world.cell_center(
+		target_cell + footprint / 2)
+	var build_system := main.get_node("BuildSystem")
+	build_system.select("lodge_ordinary")
+	build_system.set_process(false)
+	build_system._cell = target_cell
+	build_system._ghost.position = scene_world.cell_to_world(target_cell)
+	build_system.valid = scene_world.can_place(target_cell, footprint)
+	build_system.call("_update_building_preview_layers")
+	build_system.call("_update_ghost_visual_state")
+
+
+func _setup_water_preview_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(2.2, 2.2)
+	_set_hour(10.0)
+	var target_cell := Vector2i(-1, -1)
+	for y in range(
+			mini(scene_world.build_area.position.y + 28,
+				scene_world.build_area.end.y - 2),
+			mini(scene_world.build_area.position.y + 48,
+				scene_world.build_area.end.y - 1)):
+		for x in range(
+				mini(scene_world.build_area.position.x + 28,
+					scene_world.build_area.end.x - 2),
+				mini(scene_world.build_area.position.x + 70,
+					scene_world.build_area.end.x - 1)):
+			var candidate := Vector2i(x, y)
+			if scene_world.can_paint_ground(candidate, World.GROUND_WATER) \
+					and scene_world.can_paint_ground(
+						candidate + Vector2i.LEFT,
+						World.GROUND_WATER) \
+					and scene_world.can_paint_ground(
+						candidate + Vector2i.RIGHT,
+						World.GROUND_WATER) \
+					and scene_world.can_paint_ground(
+						candidate + Vector2i.DOWN,
+						World.GROUND_WATER):
+				target_cell = candidate
+				break
+		if target_cell.x >= 0:
+			break
+	if target_cell.x < 0:
+		get_tree().quit(1)
+		return
+	scene_world.set_ground(target_cell + Vector2i.LEFT, World.GROUND_WATER)
+	scene_world.set_ground(target_cell + Vector2i.RIGHT, World.GROUND_WATER)
+	scene_world.set_ground(target_cell + Vector2i.DOWN, World.GROUND_WATER)
+	camera.position = scene_world.cell_center(target_cell)
+	var build_system := main.get_node("BuildSystem")
+	build_system.select_ground(World.GROUND_WATER)
+	build_system.set_process(false)
+	build_system._cell = target_cell
+	build_system._ghost.position = scene_world.cell_to_world(target_cell)
+	build_system.valid = scene_world.can_paint_ground(
+		target_cell, World.GROUND_WATER)
+	build_system.call("_refresh_water_preview_shape", target_cell)
+	build_system.call("_update_ghost_visual_state")
+
+
+func _setup_footprint_ground_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(2.4, 2.4)
+	_set_hour(10.0)
+	var target: Building = null
+	for building_value in scene_world.buildings:
+		var building := building_value as Building
+		if building == null:
+			continue
+		if target == null or building.id == "lodge_ordinary":
+			target = building
+		if building.id == "lodge_ordinary":
+			break
+	if target == null:
+		get_tree().quit(1)
+		return
+	camera.position = target.global_position \
+		+ Vector2(target.footprint) * World.CELL * 0.5
+	scene_world.set_view_mode(World.ViewMode.GROUND)
+
+
+func _setup_pine_sort_scene() -> void:
+	var scene_world := main.get_node("World") as World
+	var camera: Camera2D = main.get_node("Camera")
+	camera.set_process(false)
+	camera.zoom = Vector2(3.2, 3.2)
+	_set_hour(10.0)
+	var footprint := Vector2i(2, 2)
+	var target_cell := Vector2i(-1, -1)
+	for y in range(
+			scene_world.build_area.position.y + 8,
+			scene_world.build_area.end.y - footprint.y - 8):
+		for x in range(
+				scene_world.build_area.position.x + 8,
+				scene_world.build_area.end.x - footprint.x - 8):
+			var candidate := Vector2i(x, y)
+			if scene_world.can_place(candidate, footprint):
+				target_cell = candidate
+				break
+		if target_cell.x >= 0:
+			break
+	if target_cell.x < 0:
+		get_tree().quit(1)
+		return
+	var pine := scene_world.place_building(
+		"landscape_pine", target_cell) as Building
+	if pine == null:
+		get_tree().quit(1)
+		return
+	pine_sort_building = pine
+	camera.position = pine.global_position \
+		+ Vector2(pine.footprint) * World.CELL * 0.5
+	scene_world.set_view_mode(World.ViewMode.ROOF)
+
+
 func _setup_lamp_cache_scene() -> void:
 	var scene_world := main.get_node("World") as World
 	var area := scene_world.build_area
@@ -427,6 +578,18 @@ func _process(_delta: float) -> void:
 		return
 	if view_mode == "cloud_shadow":
 		_process_cloud_shadow_shots()
+		return
+	if view_mode == "build_preview":
+		_process_build_preview_shots()
+		return
+	if view_mode == "water_preview":
+		_process_water_preview_shots()
+		return
+	if view_mode == "footprint_ground":
+		_process_footprint_ground_shots()
+		return
+	if view_mode == "pine_sort":
+		_process_pine_sort_shots()
 		return
 	if view_mode == "lamp_cache":
 		_process_lamp_cache_shots()
@@ -982,6 +1145,142 @@ func _process_cloud_shadow_shots() -> void:
 	if frames == 50:
 		_capture("cloud_shadow_large.png")
 	if frames == 65:
+		get_tree().quit()
+
+
+func _process_build_preview_shots() -> void:
+	if frames == 40:
+		var build_system := main.get_node("BuildSystem")
+		var preview := build_system.get("_preview_building") as Building
+		print("[build-preview] layered=%s wall=%s roof=%s terrain=%s mode=%d valid=%s" % [
+			str(preview != null),
+			str(preview != null and preview.wall_texture != null),
+			str(preview != null and preview.roof_texture != null),
+			str(preview != null and preview.ground_terrain != null),
+			int((main.get_node("World") as World).view_mode),
+			str(bool(build_system.valid)),
+		])
+	if frames == 50:
+		_capture("build_preview_lodge.png")
+	if frames == 65:
+		get_tree().quit()
+
+
+func _process_water_preview_shots() -> void:
+	if frames == 40:
+		var build_system := main.get_node("BuildSystem")
+		var bed := build_system.get("_water_bed_preview") as TileMapLayer
+		var surface := build_system.get(
+			"_water_surface_preview") as TileMapLayer
+		var world := main.get_node("World") as World
+		print("[water-preview] bed_cells=%d surface_cells=%d shared_bed=%s shared_surface=%s valid=%s" % [
+			bed.get_used_cells().size() if bed != null else -1,
+			surface.get_used_cells().size() if surface != null else -1,
+			str(bed != null and bed.material == world.water_overlay.material),
+			str(surface != null and surface.material == world.water_surface_overlay.material),
+			str(bool(build_system.valid)),
+		])
+	if frames == 50:
+		_capture("water_preview_channel.png")
+	if frames == 65:
+		get_tree().quit()
+
+
+func _process_footprint_ground_shots() -> void:
+	if frames == 40:
+		var world := main.get_node("World") as World
+		var all_footprints_ok := true
+		for building_value in world.buildings:
+			var building := building_value as Building
+			var texture := building.ground_face.texture \
+				if building != null and building.ground_face != null else null
+			var expected_size := Vector2i(
+				building.footprint.x * World.CELL,
+				building.footprint.y * World.CELL) \
+				if building != null else Vector2i.ZERO
+			if texture == null \
+					or Vector2i(texture.get_size()) != expected_size \
+					or not building.ground_face.has_meta(
+						"building_footprint_fill") \
+					or building.ground_face.material == null:
+				all_footprints_ok = false
+				break
+		print("[footprint-ground] all_buildings=%d generated_tiles=%s" % [
+			world.buildings.size(),
+			str(all_footprints_ok),
+		])
+	if frames == 50:
+		_capture("building_footprint_ground.png")
+	if frames == 60:
+		var world := main.get_node("World") as World
+		world.set_view_mode(World.ViewMode.ROOF)
+		var camera: Camera2D = main.get_node("Camera")
+		camera.zoom = Vector2(4.0, 4.0)
+	if frames == 80:
+		_capture("building_ground_decor_grass.png")
+	if frames == 95:
+		get_tree().quit()
+
+
+func _process_pine_sort_shots() -> void:
+	if frames == 40:
+		var world := main.get_node("World") as World
+		var pine: Building = null
+		for building_value in world.buildings:
+			var building := building_value as Building
+			if building != null and building.id == "landscape_pine":
+				pine = building
+				break
+		if pine != null:
+			var expected_foot_y := pine.global_position.y \
+				+ pine.wall_foot_offset_y() \
+				- World.ACTOR_FOOT_SORT_OFFSET_PX
+			var roof_material := pine.roof_texture.material as ShaderMaterial
+			print("[pine-sort] canvas=%s origin=%s foot_y=%.1f proxy_y=%.1f expected_y=%.1f roof_parent=%s proxy_parent=%s" % [
+				str(pine.data.get("sprite_layers", {}).get("canvas", [])),
+				str(pine.data.get("sprite_layers", {}).get("origin", [])),
+				pine.wall_foot_offset_y(),
+				pine.roof_sort_proxy.global_position.y \
+					if pine.roof_sort_proxy != null else -1.0,
+				expected_foot_y,
+				str(pine.roof_root.get_parent() == pine.roof_sort_proxy),
+				str(pine.roof_sort_proxy.get_parent() == world.outdoor_sort),
+			])
+			print("[pine-wind] enabled=%s time=%.3f strength=%.2f pivot=%s" % [
+				str(roof_material.get_shader_parameter(
+					"foliage_wind_enabled")),
+				float(roof_material.get_shader_parameter(
+					"foliage_wind_time")),
+				float(roof_material.get_shader_parameter(
+					"foliage_wind_strength_px")),
+				str(roof_material.get_shader_parameter(
+					"foliage_wind_pivot_uv")),
+			])
+	if frames == 50:
+		_capture("pine_foot_sort.png")
+	if frames == 62:
+		_capture("pine_foot_sort_second.png")
+	if frames == 66:
+		WindField.set_level(4)
+	if frames == 80 and pine_sort_building != null:
+		var roof_material := pine_sort_building.roof_texture.material \
+			as ShaderMaterial
+		print("[pine-wind-max] strength=%.3f expected=%.3f" % [
+			float(roof_material.get_shader_parameter(
+				"foliage_wind_strength_px")),
+			4.4 * WindField.effective_multiplier(),
+		])
+		WindField.set_season("winter")
+	if frames == 94 and pine_sort_building != null:
+		var roof_material := pine_sort_building.roof_texture.material \
+			as ShaderMaterial
+		print("[pine-wind-winter] strength=%.3f effective_force=%.3f" % [
+			float(
+			roof_material.get_shader_parameter(
+				"foliage_wind_strength_px")),
+			WindField.effective_force(),
+		])
+	if frames == 100:
 		get_tree().quit()
 
 

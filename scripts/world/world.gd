@@ -47,6 +47,9 @@ const STREET_X1 := 102
 const WATER_DEFAULT_LEVEL := 0.86
 const WATER_DEPTH_CELLS := 5.0
 const WATER_NORTH_BANK_BLOCK_START := 2.0 / 3.0
+const FULL_TEST_POOL_ORIGIN := Vector2i(8, 50)
+const FULL_TEST_POOL_SIZE := Vector2i(10, 10)
+const WATER_OVERLAY_SOURCE_ID := 6
 const WATER_OVERLAY_TILE_FOR_MASK := [
 	0, 14, 1, 2,
 	13, 3, 4, 5,
@@ -243,6 +246,7 @@ func _apply_ground_season(season_id: String) -> void:
 		else "spring"
 	var was_winter := _ground_season_id == "winter"
 	_ground_season_id = normalized
+	WindField.set_season(normalized)
 	if grass_field != null:
 		grass_field.apply_season(normalized)
 	if lawn_field != null:
@@ -279,7 +283,7 @@ func _process(_delta: float) -> void:
 
 func _create_layers() -> void:
 	# 三层显示：
-	#   地面层 = ground（地砖，z=-100）+ decor（装饰，z=-50），永远在最底下
+	#   地面层 = 地图底图；建筑占地图层单独位于草叶下方。
 	#   屋内层 = 每栋建筑内部的 InteriorLayer（地板 + 墙框 + 进店客人）
 	#   屋顶层 = 每栋建筑内部的 RoofLayer（外墙 / 侧面 / 正面 / 屋顶，盖在屋内层上）
 	# 建筑本身仍按 y 排序（z_index = position.y），前后遮挡与人物穿插都保持正确。
@@ -552,6 +556,26 @@ func is_water_cell(cell: Vector2i) -> bool:
 	return water_cells.has(cell)
 
 
+func water_overlay_tile_index(
+		tile: Vector2i,
+		preview_cell: Vector2i = Vector2i(-9999, -9999)) -> int:
+	var mask := 0
+	if water_cells.has(tile + Vector2i(-1, -1)) \
+			or preview_cell == tile + Vector2i(-1, -1):
+		mask |= 1
+	if water_cells.has(tile + Vector2i(0, -1)) \
+			or preview_cell == tile + Vector2i(0, -1):
+		mask |= 2
+	if water_cells.has(tile + Vector2i(-1, 0)) \
+			or preview_cell == tile + Vector2i(-1, 0):
+		mask |= 4
+	if water_cells.has(tile) or preview_cell == tile:
+		mask |= 8
+	if mask == 0:
+		return -1
+	return int(WATER_OVERLAY_TILE_FOR_MASK[mask])
+
+
 func is_winter_ice_enabled() -> bool:
 	return _ground_season_id == "winter"
 
@@ -771,27 +795,19 @@ func _refresh_water_overlay_tiles() -> void:
 		water_surface_overlay.clear()
 	for tile_y in range(0, grid_size.y + 1):
 		for tile_x in range(0, grid_size.x + 1):
-			var mask := 0
-			if water_cells.has(Vector2i(tile_x - 1, tile_y - 1)):
-				mask |= 1
-			if water_cells.has(Vector2i(tile_x, tile_y - 1)):
-				mask |= 2
-			if water_cells.has(Vector2i(tile_x - 1, tile_y)):
-				mask |= 4
-			if water_cells.has(Vector2i(tile_x, tile_y)):
-				mask |= 8
-			if mask == 0:
+			var tile := Vector2i(tile_x, tile_y)
+			var tile_index: int = water_overlay_tile_index(tile)
+			if tile_index < 0:
 				continue
-			var tile_index: int = WATER_OVERLAY_TILE_FOR_MASK[mask]
 			water_overlay.set_cell(
-				Vector2i(tile_x, tile_y),
-				6,
+				tile,
+				WATER_OVERLAY_SOURCE_ID,
 				Vector2i(tile_index % 4, int(tile_index / 4)))
 			if water_surface_overlay != null:
 				# 水面与河床共用连接拓扑，仅由材质决定各自显示内容。
 				water_surface_overlay.set_cell(
-					Vector2i(tile_x, tile_y),
-					6,
+					tile,
+					WATER_OVERLAY_SOURCE_ID,
 					Vector2i(tile_index % 4, int(tile_index / 4)))
 
 
@@ -1026,6 +1042,7 @@ func _spawn_starter_buildings() -> void:
 	if SaveManager.new_game_mode == SaveManager.MODE_FULL_TEST:
 		_spawn_all_buildings()
 		place_building("reception", Vector2i(64, 62))
+		_create_full_test_water_pool()
 		return
 	place_building("reception", Vector2i(64, 62))
 	# 每一栋都按「实际门口那一格」重新铺一条小路接到主街：
@@ -1120,6 +1137,24 @@ func _spawn_all_buildings() -> void:
 	print("[World] 完全测试模式：放置建筑 %d 栋（竖路第 %d / %d 列）%s" % [
 		placed.size(), conn_left, conn_right,
 		"" if skipped.is_empty() else "，排不下：%s" % ", ".join(skipped)])
+
+
+func _create_full_test_water_pool() -> void:
+	var water_cells: Array[Vector2i] = []
+	for y in range(FULL_TEST_POOL_SIZE.y):
+		for x in range(FULL_TEST_POOL_SIZE.x):
+			var cell := FULL_TEST_POOL_ORIGIN + Vector2i(x, y)
+			if not build_area.has_point(cell) \
+					or occupancy.has(cell) \
+					or is_wall(cell):
+				push_warning(
+					"[World] 完全测试水池位置被占用：%s" % cell)
+				return
+			water_cells.append(cell)
+	for cell in water_cells:
+		set_ground(cell, GROUND_WATER)
+	print("[World] 完全测试模式：创建 10×10 水渠水池，共 %d 格" % [
+		water_cells.size()])
 
 
 func _spawn_building_stress() -> void:

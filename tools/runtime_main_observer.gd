@@ -563,15 +563,6 @@ func _capture_shadow_map() -> void:
 			var reflection_path := "%s/rain_reflection_texture.png" % output_dir
 			reflection_image.save_png(reflection_path)
 			print("[runtime-main] 雨天倒影图 -> %s" % reflection_path)
-	if hold_rain and spring_lighting.rain_ripple_viewport != null:
-		var ripple_image: Image = \
-			spring_lighting.rain_ripple_viewport.get_texture().get_image()
-		if ripple_image != null and not ripple_image.is_empty():
-			var ripple_path := "%s/rain_ripple_texture.png" % output_dir
-			ripple_image.save_png(ripple_path)
-			print("[runtime-main] 雨天水波图 -> %s" % ripple_path)
-
-
 func _hour_file_token(hour: float) -> String:
 	var hour_int := int(floor(hour))
 	var minute_int := int(round((hour - float(hour_int)) * 60.0))

@@ -18,6 +18,7 @@ var world: World
 var spring: SpringWorldLighting
 var hold_seconds := 0.0
 var capture_winter := false
+var capture_sky_debug := false
 var pond_origin := Vector2i(-1, -1)
 var gallery_origin := Vector2i(-1, -1)
 
@@ -30,6 +31,8 @@ func _ready() -> void:
 				0.0)
 		elif arg == "--capture-winter":
 			capture_winter = true
+		elif arg == "--capture-sky-debug":
+			capture_sky_debug = true
 	SaveManager.save_dir = SaveManager._best_test_dir()
 	SaveManager.read_only = false
 	SaveManager.active_slot = 1
@@ -103,7 +106,7 @@ func _run_checks() -> void:
 	failed += _check(
 		"建造画笔素材与价格已接入",
 		str(water_info.get("atlas", "")).ends_with(
-			"water_channel_runtime/river_bed_atlas_runtime.png")
+			"water_channel_runtime/river_bed_lawn_atlas.png")
 			and water_coords.size() == 2
 			and int(water_coords[0]) == 3
 			and int(water_coords[1]) == 3
@@ -216,6 +219,40 @@ func _run_checks() -> void:
 			bed_enabled,
 			str(shader_field != null),
 			str(shader_fill_mask != null),
+		])
+	var bed_audit_value: Variant = JSON.parse_string(
+		FileAccess.get_file_as_string(
+			"res://art/generated/water_channel_runtime/"
+				+ "river_bed_lawn_atlas_audit.json"))
+	var bed_audit: Dictionary = bed_audit_value \
+		if bed_audit_value is Dictionary else {}
+	var bed_meta: Dictionary = spring.surface_meta.get(
+		bed_material,
+		{}) if spring.surface_meta.get(
+			bed_material,
+			{}) is Dictionary else {}
+	failed += _check(
+		"水渠底床使用噪波草坪新图集且不积雪",
+		bed_material != null
+			and bed_material.shader != null
+			and bed_material.shader.resource_path.ends_with(
+				"spring_tile.gdshader")
+			and not bed_audit.is_empty()
+			and int(bed_audit.get("replaced_bed_pixels", 0)) > 0
+			and int(bed_audit.get(
+				"preserved_bank_or_line_pixels",
+				0)) > 0
+			and not bool(bed_audit.get("snow_enabled", true))
+			and str(bed_meta.get("snow_layer_kind", "")) == "none",
+		"shader=%s replaced=%d preserved=%d snow=%s" % [
+			bed_material.shader.resource_path.get_file() \
+				if bed_material != null and bed_material.shader != null \
+				else "null",
+			int(bed_audit.get("replaced_bed_pixels", 0)),
+			int(bed_audit.get(
+				"preserved_bank_or_line_pixels",
+				0)),
+			str(bed_meta.get("snow_layer_kind", "")),
 		])
 	var runtime_audit: Variant = JSON.parse_string(
 		FileAccess.get_file_as_string(
@@ -339,6 +376,10 @@ func _run_checks() -> void:
 		"water_reflection_texture") as Texture2D
 	var highlight_texture := surface_material.get_shader_parameter(
 		"buildable_water_highlight_texture") as Texture2D
+	var highlight_mask_texture := surface_material.get_shader_parameter(
+		"buildable_water_highlight_mask_texture") as Texture2D
+	var highlight_static := float(surface_material.get_shader_parameter(
+		"buildable_water_highlight_static"))
 	var reflection_noise_texture := surface_material.get_shader_parameter(
 		"buildable_water_reflection_noise_texture") as Texture2D
 	var rain_noise_texture := surface_material.get_shader_parameter(
@@ -360,42 +401,53 @@ func _run_checks() -> void:
 	var noise_textures: Dictionary = noise_audit.get(
 		"textures",
 		{}) if noise_audit.get("textures", {}) is Dictionary else {}
-	var highlight_noise_meta: Dictionary = noise_textures.get(
-		"water_highlight",
-		{}) if noise_textures.get("water_highlight", {}) is Dictionary else {}
 	failed += _check(
-		"水坑遮罩、水面高光、倒影扭曲使用三张独立噪波",
+		"冰面裂纹高光只在旧高光噪波遮罩内显示",
 		puddle_reflection_strength > 0.0
 			and reflection_distortion > 0.0
 			and wave_strength > 0.0
-			and fade_strength > 0.0
+			and is_equal_approx(fade_strength, 0.48)
 			and is_equal_approx(surface_max_alpha, 0.8)
 			and is_equal_approx(highlight_radius, 320.0)
 			and is_equal_approx(highlight_fine_radius, 145.0)
-			and is_equal_approx(reflection_radius, 640.0)
+			and is_equal_approx(reflection_radius, 320.0)
 			and highlight_frame_grid.is_equal_approx(Vector2(4.0, 4.0))
 			and is_equal_approx(highlight_morph_rate, 10.0)
 			and reflection_texture != null
 			and highlight_texture != null
+			and highlight_mask_texture != null
 			and reflection_noise_texture != null
 			and rain_noise_texture != null
 			and rain_noise_texture.resource_path.ends_with(
 				"puddle_shape_noise.png")
 			and highlight_texture.resource_path.ends_with(
-				"water_highlight_flipbook.png")
-			and reflection_noise_texture.resource_path.ends_with(
+				"ice_surface_cracked.png")
+			and highlight_mask_texture.resource_path.ends_with(
 				"water_reflection_noise.png")
+			and is_equal_approx(highlight_static, 1.0)
+			and reflection_noise_texture.resource_path.ends_with(
+				"ice_surface_cracked.png")
 			and tile_shader_source.contains(
 				"buildable_water_highlight_texture")
+			and tile_shader_source.contains(
+				"buildable_water_highlight_mask_texture")
+			and tile_shader_source.contains("mask_direction")
+			and tile_shader_source.contains(
+				"length(highlight_world_drift)")
+			and tile_shader_source.contains(
+				"reflection_noise_uv = broad_uv")
+			and tile_shader_source.contains("1.18 * 10.0")
+			and tile_shader_source.contains("exposed_water_surface")
 			and tile_shader_source.contains(
 				"buildable_water_reflection_noise_texture")
 			and tile_shader_source.count(
 				"buildable_deep_puddle_water_surface(") >= 3
-			and tile_shader_source.contains("sky_reflection_color")
-			and tile_shader_source.contains("water_cloud_shape")
+			and tile_shader_source.contains("build_sky_reflection(")
+			and tile_shader_source.contains(
+				"sky_reflection.gdshaderinc")
 			and spring.rain_reflection_viewport.render_target_update_mode \
-				== SubViewport.UPDATE_ALWAYS,
-		"puddle_strength=%.2f distortion=%.3f wave=%.2f fade=%.2f alpha_max=%.2f highlight_radius=%.0f/%.0f reflection_radius=%.0f roles=%s/%s/%s texture=%s viewport=%d" % [
+				in [SubViewport.UPDATE_ONCE, SubViewport.UPDATE_DISABLED],
+		"puddle_strength=%.2f distortion=%.3f wave=%.2f fade=%.2f alpha_max=%.2f highlight_radius=%.0f/%.0f reflection_radius=%.0f roles=%s/%s/%s texture=%s mask=%s viewport=%d" % [
 			puddle_reflection_strength,
 			reflection_distortion,
 			wave_strength,
@@ -411,28 +463,29 @@ func _run_checks() -> void:
 			reflection_noise_texture.resource_path.get_file() \
 				if reflection_noise_texture != null else "null",
 			str(reflection_texture != null),
+			highlight_mask_texture.resource_path.get_file() \
+				if highlight_mask_texture != null else "null",
 			spring.rain_reflection_viewport.render_target_update_mode,
 		])
 	failed += _check(
-		"三张噪波完整压扁，高光为 16 帧循环 flipbook",
+		"冰面高光噪波保持完整像素尺寸与无缝连接",
 		rain_noise_image != null
 			and highlight_image != null
 			and reflection_noise_image != null
 			and rain_noise_image.get_width() == 512
 			and rain_noise_image.get_height() == 362
-			and highlight_image.get_width() == 1024
-			and highlight_image.get_height() == 724
-			and reflection_noise_image.get_width() == 512
-			and reflection_noise_image.get_height() == 362
+			and highlight_texture == surface_material.get_shader_parameter(
+				"buildable_water_static_ice_texture")
+			and highlight_image.get_width() == 768
+			and highlight_image.get_height() == 896
+			and reflection_noise_image.get_width() == 768
+			and reflection_noise_image.get_height() == 896
 			and not noise_audit.is_empty()
 			and not bool(noise_audit.get("cropped", true))
 			and is_equal_approx(
 				float(noise_audit.get("height_scale", 0.0)),
 				1.0 / sqrt(2.0))
-			and int(highlight_noise_meta.get("frame_count", 0)) == 16
-			and is_equal_approx(
-				float(highlight_noise_meta.get("morph_rate", 0.0)),
-				10.0),
+			and is_equal_approx(highlight_static, 1.0),
 		"sizes=%s/%s/%s audit=%s" % [
 			str(Vector2i(
 				rain_noise_image.get_width(),
@@ -446,6 +499,182 @@ func _run_checks() -> void:
 					if reflection_noise_image != null else "null",
 			JSON.stringify(noise_audit),
 		])
+	var sky_cloud_texture := surface_material.get_shader_parameter(
+		"sky_reflect_cloud_texture") as Texture2D
+	var sky_wave_texture := surface_material.get_shader_parameter(
+		"sky_reflect_wave_texture") as Texture2D
+	var shared_sky_sources_ok := true
+	for shader_path in [
+		"res://shaders/lighting_v2/spring_tile.gdshader",
+		"res://shaders/grass_field/grass_field_base.gdshader",
+		"res://shaders/lawn_field/lawn_field.gdshader",
+		"res://shaders/wasteland_field/wasteland_field.gdshader",
+	]:
+		var source := FileAccess.get_file_as_string(shader_path)
+		shared_sky_sources_ok = shared_sky_sources_ok \
+			and source.contains("sky_reflection.gdshaderinc") \
+			and source.contains("build_sky_reflection(")
+	failed += _check(
+		"所有动态水面共用天空四段渐变、云场和波纹参数",
+		sky_cloud_texture != null
+			and sky_wave_texture != null
+			and sky_cloud_texture.resource_path.ends_with(
+				"fog_density.png")
+			and sky_wave_texture.resource_path.ends_with(
+				"ice_surface_cracked.png")
+			and float(surface_material.get_shader_parameter(
+				"sky_reflect_strength")) > 0.0
+			and float(surface_material.get_shader_parameter(
+				"sky_water_channel_strength")) > 0.0
+			and float(surface_material.get_shader_parameter(
+				"sky_water_deep_strength")) > 0.0
+			and float(surface_material.get_shader_parameter(
+				"sky_water_shallow_strength")) > 0.0
+			and float(surface_material.get_shader_parameter(
+				"sky_water_snowmelt_strength")) > 0.0
+			and float(surface_material.get_shader_parameter(
+				"sky_reflect_view_reflection_mix")) > 0.5
+			and spring.rain_reflection_viewport.transparent_bg
+			and not spring.rain_reflection_sky_rect.visible
+			and FileAccess.get_file_as_string(
+				"res://shaders/lighting_v2/spring_tile.gdshader").contains(
+					"view_reflection_sample.a")
+			and surface_material.get_shader_parameter(
+				"sky_reflect_moon_visibility") != null
+			and surface_material.get_shader_parameter(
+				"sky_reflect_moon_position") is Vector2
+			and shared_sky_sources_ok,
+		"cloud=%s wave=%s shared=%s object_overlay=%s channel=%.2f deep=%.2f shallow=%.2f snowmelt=%.2f" % [
+			sky_cloud_texture.resource_path.get_file() \
+				if sky_cloud_texture != null else "null",
+			sky_wave_texture.resource_path.get_file() \
+				if sky_wave_texture != null else "null",
+			str(shared_sky_sources_ok),
+			str(spring.rain_reflection_viewport.transparent_bg
+				and not spring.rain_reflection_sky_rect.visible),
+			float(surface_material.get_shader_parameter(
+				"sky_water_channel_strength")),
+			float(surface_material.get_shader_parameter(
+				"sky_water_deep_strength")),
+			float(surface_material.get_shader_parameter(
+				"sky_water_shallow_strength")),
+			float(surface_material.get_shader_parameter(
+				"sky_water_snowmelt_strength")),
+		])
+	var sky_day_backup := GameState.day
+	WorldWeather.clear_weather_events()
+	GameState.day = 15
+	var noon_light: Dictionary = spring._sample_light_state(12.0)
+	spring._update_current_sky_state(noon_light, 12.0)
+	var noon_sky: Dictionary = spring._current_sky_state.duplicate(true)
+	GameState.day = 17
+	spring._moon_sample_day = -1
+	spring._moon_sample_hour = -INF
+	spring._moon_visibility = 1.0
+	var night_base: Dictionary = spring._sample_light_state(0.0)
+	var moon_light: Dictionary = spring._moon_adjusted_light_state(
+		night_base,
+		0.0,
+		0.0)
+	spring._update_current_sky_state(moon_light, 0.0)
+	var moon_sky: Dictionary = spring._current_sky_state.duplicate(true)
+	WorldWeather.trigger_weather_event("cloud", "large", 4.0)
+	WorldWeather.set_weather_event_remaining_hours("cloud", 1.5)
+	spring._moon_sample_day = -1
+	spring._moon_sample_hour = -INF
+	var cloud_moon_light: Dictionary = spring._moon_adjusted_light_state(
+		night_base,
+		0.0,
+		0.0)
+	spring._update_current_sky_state(cloud_moon_light, 0.0)
+	var cloud_sky: Dictionary = spring._current_sky_state.duplicate(true)
+	var sky_cycle_ok := float(noon_sky.get(
+		"reflection_strength",
+		0.0)) > 0.75 \
+		and is_zero_approx(float(noon_sky.get(
+			"cloud_shape_strength",
+			-1.0))) \
+		and is_zero_approx(float(noon_sky.get(
+			"cloud_shape_coverage",
+			-1.0))) \
+		and is_zero_approx(float(noon_sky.get(
+			"moon_disc_visibility",
+			-1.0))) \
+		and is_zero_approx(float(noon_sky.get(
+			"night_factor",
+			-1.0))) \
+		and float(moon_sky.get(
+			"moon_water_reflection",
+			0.0)) > 0.0 \
+		and float(moon_sky.get(
+			"night_factor",
+			0.0)) > 0.99 \
+		and float(moon_sky.get(
+			"moon_disc_visibility",
+			0.0)) > 0.9 \
+		and float((moon_sky.get(
+			"moon_disc_position",
+			Vector2.ZERO) as Vector2).y) < 0.45 \
+		and float(moon_sky.get(
+			"star_visibility",
+			1.0)) < 0.2 \
+		and float(cloud_sky.get(
+			"cloud_shape_strength",
+			0.0)) > 0.3 \
+		and float(cloud_sky.get(
+			"moon_water_reflection",
+			0.0)) > 0.0 \
+		and float(cloud_sky.get(
+			"moon_water_reflection",
+			1.0)) < float(moon_sky.get(
+				"moon_water_reflection",
+				0.0)) \
+		and float(cloud_sky.get(
+			"cloud_shape_coverage",
+			0.0)) > 0.05
+	failed += _check(
+		"正午、满月与阴天驱动不同天空反射和云团形状",
+		sky_cycle_ok,
+		"noon=%.2f moon=%.2f stars=%.2f cloud=%.2f coverage=%.2f" % [
+			float(noon_sky.get("reflection_strength", 0.0)),
+			float(moon_sky.get("moon_water_reflection", 0.0)),
+			float(moon_sky.get("star_visibility", 0.0)),
+			float(cloud_sky.get("cloud_shape_strength", 0.0)),
+			float(cloud_sky.get("cloud_shape_coverage", 0.0)),
+		])
+	var cloud_event_metrics: Array[Dictionary] = []
+	for size_id in ["small", "medium", "large"]:
+		WorldWeather.clear_weather_events()
+		WorldWeather.trigger_weather_event("cloud", size_id, 4.0)
+		WorldWeather.set_weather_event_remaining_hours("cloud", 1.5)
+		spring._update_current_sky_state(moon_light, 0.0)
+		cloud_event_metrics.append({
+			"size": size_id,
+			"strength": float(spring._current_sky_state.get(
+				"cloud_shape_strength",
+				0.0)),
+			"coverage": float(spring._current_sky_state.get(
+				"cloud_shape_coverage",
+				0.0)),
+			"weather_id": str(spring._current_sky_state.get(
+				"weather_id",
+				"")),
+		})
+	var cloud_events_scaled := \
+		float(cloud_event_metrics[0]["strength"]) \
+			< float(cloud_event_metrics[1]["strength"]) \
+		and float(cloud_event_metrics[1]["strength"]) \
+			< float(cloud_event_metrics[2]["strength"]) \
+		and float(cloud_event_metrics[0]["coverage"]) \
+			< float(cloud_event_metrics[1]["coverage"]) \
+		and float(cloud_event_metrics[1]["coverage"]) \
+			< float(cloud_event_metrics[2]["coverage"])
+	failed += _check(
+		"无云事件云形为零，小型 / 中型 / 大型云事件逐级增加",
+		cloud_events_scaled,
+		JSON.stringify(cloud_event_metrics))
+	WorldWeather.clear_weather_events()
+	GameState.day = sky_day_backup
 	var bank_cell := Vector2i(-1, -1)
 	for water_cell in world.water_cells.keys():
 		var candidate: Vector2i = (water_cell as Vector2i) + Vector2i.UP
@@ -747,7 +976,10 @@ func _hold_for_capture() -> void:
 	GameClock.phase = GameClock.Phase.RUNNING
 	GameClock.paused = false
 	GameClock.cycle_length_seconds = 1000000000.0
-	WorldWeather.trigger_weather_event("cloud", "large", 1.0)
+	WorldWeather.trigger_weather_event("cloud", "medium", 1.0)
+	WorldWeather.set_weather_event_remaining_hours("cloud", 0.5)
+	if capture_sky_debug:
+		spring.set_debug_mode(14)
 	if capture_winter:
 		var days_per_year := SeasonCalendar.days_per_season \
 			* maxi(SeasonCalendar.seasons.size(), 1)
@@ -758,6 +990,137 @@ func _hold_for_capture() -> void:
 		world._apply_ground_season("winter")
 	for _index in range(12):
 		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var reflection_image := spring.rain_reflection_viewport.get_texture() \
+		.get_image()
+	var reflection_capture_path := "%s/scene_reflection_overlay.png" % out_dir
+	var reflection_capture_error := reflection_image.save_png(
+		reflection_capture_path)
+	var opaque_reflection_pixels := 0
+	for y in range(0, reflection_image.get_height(), 4):
+		for x in range(0, reflection_image.get_width(), 4):
+			if reflection_image.get_pixel(x, y).a > 0.05:
+				opaque_reflection_pixels += 1
+	print("[water-check] 场景倒影透明层截图 -> %s (%s, 非透明采样 %d)" % [
+		reflection_capture_path,
+		error_string(reflection_capture_error),
+		opaque_reflection_pixels,
+	])
+	var sky_image := get_viewport().get_texture().get_image()
+	var sky_capture_path := "%s/sky_reflection_day_cloud.png" % out_dir
+	var sky_capture_error := sky_image.save_png(sky_capture_path)
+	var sky_material := world.water_surface_overlay.material as ShaderMaterial
+	print("[water-check] 白天云层天空倒影截图 -> %s (%s)" % [
+		sky_capture_path,
+		error_string(sky_capture_error),
+	])
+	spring.set_process(false)
+	var highlight_strength_backup := float(
+		sky_material.get_shader_parameter(
+			"buildable_water_highlight_fade_strength"))
+	sky_material.set_shader_parameter(
+		"buildable_water_highlight_fade_strength",
+		0.0)
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var no_highlight_image := get_viewport().get_texture().get_image()
+	no_highlight_image.save_png(
+		"%s/sky_reflection_cloud_no_highlight.png" % out_dir)
+	sky_material.set_shader_parameter(
+		"buildable_water_highlight_fade_strength",
+		highlight_strength_backup)
+	sky_material.set_shader_parameter(
+		"sky_reflect_cloud_strength",
+		0.0)
+	sky_material.set_shader_parameter(
+		"sky_reflect_cloud_coverage",
+		0.0)
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var no_cloud_image := get_viewport().get_texture().get_image()
+	no_cloud_image.save_png(
+		"%s/sky_reflection_no_cloud_highlight.png" % out_dir)
+	spring.set_process(true)
+	if sky_material != null:
+		print("[water-check] sky uniform cloud=%.2f coverage=%.2f strength=%.2f zenith=%s horizon=%s moon=%.2f pos=%s stars=%.2f" % [
+			float(sky_material.get_shader_parameter(
+				"sky_reflect_cloud_softness")),
+			float(sky_material.get_shader_parameter(
+				"sky_reflect_cloud_coverage")),
+			float(sky_material.get_shader_parameter(
+				"sky_reflect_cloud_strength")),
+			str(sky_material.get_shader_parameter(
+				"sky_reflect_zenith_color")),
+			str(sky_material.get_shader_parameter(
+				"sky_reflect_horizon_color")),
+			float(sky_material.get_shader_parameter(
+				"sky_reflect_moon_visibility")),
+			str(sky_material.get_shader_parameter(
+				"sky_reflect_moon_position")),
+			float(sky_material.get_shader_parameter(
+				"sky_reflect_star_visibility")),
+		])
+	WorldWeather.clear_weather_events()
+	GameState.day = 17
+	GameState.day_changed.emit(GameState.day)
+	spring.set_moon_phase_override(4)
+	GameClock.progress = (24.0 - GameClock.DAY_START_HOUR) / 24.0
+	GameClock.tick.emit(GameClock.progress, GameClock.current_hour())
+	for _index in range(12):
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var moon_image := get_viewport().get_texture().get_image()
+	var moon_capture_path := "%s/sky_reflection_full_moon.png" % out_dir
+	var moon_capture_error := moon_image.save_png(moon_capture_path)
+	print("[water-check] 满月夜空水面倒影截图 -> %s (%s)" % [
+		moon_capture_path,
+		error_string(moon_capture_error),
+	])
+	if sky_material != null:
+		print("[water-check] moon uniform visibility=%.2f pos=%s stars=%.2f moon_color=%s cloud=%.2f coverage=%.2f" % [
+			float(sky_material.get_shader_parameter(
+				"sky_reflect_moon_visibility")),
+			str(sky_material.get_shader_parameter(
+				"sky_reflect_moon_position")),
+			float(sky_material.get_shader_parameter(
+				"sky_reflect_star_visibility")),
+			str(sky_material.get_shader_parameter(
+				"sky_reflect_moon_color")),
+			float(sky_material.get_shader_parameter(
+				"sky_reflect_cloud_strength")),
+			float(sky_material.get_shader_parameter(
+				"sky_reflect_cloud_coverage")),
+		])
+	WorldWeather.trigger_weather_event("cloud", "medium", 4.0)
+	WorldWeather.set_weather_event_remaining_hours("cloud", 1.5)
+	for _index in range(12):
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var moon_cloud_image := get_viewport().get_texture().get_image()
+	var moon_cloud_capture_path := \
+		"%s/sky_reflection_moon_behind_cloud.png" % out_dir
+	var moon_cloud_capture_error := moon_cloud_image.save_png(
+		moon_cloud_capture_path)
+	print("[water-check] 满月被云层覆盖截图 -> %s (%s)" % [
+		moon_cloud_capture_path,
+		error_string(moon_cloud_capture_error),
+	])
+	WorldWeather.clear_weather_events()
+	GameState.day = 15
+	GameState.day_changed.emit(GameState.day)
+	spring.set_moon_phase_override(-1)
+	GameClock.progress = 0.25
+	GameClock.tick.emit(GameClock.progress, GameClock.current_hour())
+	for _index in range(12):
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var clear_image := get_viewport().get_texture().get_image()
+	var clear_capture_path := "%s/sky_reflection_clear_noon.png" % out_dir
+	var clear_capture_error := clear_image.save_png(clear_capture_path)
+	print("[water-check] 无云正午水面倒影截图 -> %s (%s)" % [
+		clear_capture_path,
+		error_string(clear_capture_error),
+	])
 	if capture_winter:
 		await RenderingServer.frame_post_draw
 		var image := get_viewport().get_texture().get_image()

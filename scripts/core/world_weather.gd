@@ -10,7 +10,7 @@ const FORCE_AUTO := 0
 const FORCE_ON := 1
 const FORCE_OFF := -1
 const AUTO_WEATHER_TYPES := ["rain", "fog", "cloud", "snow"]
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
 
 var config: Dictionary = {}
 var event_catalog: Dictionary = {}
@@ -31,6 +31,9 @@ var _today_rain_force := FORCE_AUTO
 var _yesterday_rain_force := FORCE_AUTO
 var _fog_force := FORCE_AUTO
 var _snow_force := FORCE_AUTO
+var _planned_wind_day := -1
+var _post_rain_wind_hours := 0.0
+var _post_snow_wind_hours := 0.0
 
 
 func _ready() -> void:
@@ -51,6 +54,7 @@ func _ready() -> void:
 		1.0)
 	GameState.day_changed.connect(_on_day_changed)
 	GameClock.morning_started.connect(_on_morning_started)
+	GameClock.time_skipped.connect(_on_time_skipped)
 	DevEvents.changed.connect(_on_dev_events_changed)
 	refresh()
 
@@ -62,21 +66,7 @@ func _process(delta: float) -> void:
 	var game_hours := delta * GameClock.time_scale() * 24.0 / cycle_seconds
 	if game_hours <= 0.0:
 		return
-	_start_scheduled_weather_events()
-	if active_weather_events.is_empty():
-		return
-	var expired: Array[String] = []
-	for type_id in active_weather_events.keys():
-		var event: Dictionary = active_weather_events[type_id]
-		event["remaining_hours"] = maxf(
-			float(event.get("remaining_hours", 0.0)) - game_hours,
-			0.0)
-		if float(event["remaining_hours"]) <= 0.0:
-			expired.append(str(type_id))
-	for type_id in expired:
-		active_weather_events.erase(type_id)
-	if not expired.is_empty():
-		changed.emit()
+	_advance_weather_time(game_hours)
 
 
 func _on_day_changed(_new_day: int) -> void:
@@ -89,6 +79,15 @@ func _on_morning_started() -> void:
 
 func _on_dev_events_changed() -> void:
 	refresh()
+
+
+func _on_time_skipped(game_hours: float) -> void:
+	var hours := maxf(game_hours, 0.0)
+	var from_progress := GameClock.progress
+	_advance_weather_time(
+		hours,
+		from_progress,
+		from_progress + hours / 24.0)
 
 
 func refresh() -> void:
@@ -109,6 +108,13 @@ func refresh() -> void:
 	var effective_fog_chance := DevEvents.chance(
 		"weather.fog",
 		fog_chance)
+	if today_rain or yesterday_rain:
+		effective_fog_chance = clampf(
+			effective_fog_chance * float(event_catalog.get(
+				"fog_after_rain_chance_multiplier",
+				1.35)),
+			0.0,
+			1.0)
 	fog_event = fog_roll < effective_fog_chance
 	fog_event = _resolve_forced(_fog_force, fog_event)
 	var cloud_roll := _daily_roll("cloud", day)
@@ -122,6 +128,9 @@ func refresh() -> void:
 		snow_chance)
 	snow_event = snow_roll < effective_snow_chance
 	snow_event = _resolve_forced(_snow_force, snow_event)
+	if _snow_force == FORCE_AUTO \
+			and not _snow_auto_allowed(SeasonCalendar.date_info(day)):
+		snow_event = false
 	if GameClock.progress <= 0.05:
 		_rebuild_auto_weather_schedule()
 	changed.emit()
@@ -301,6 +310,10 @@ func trigger_weather_event(
 		"started_hour": GameClock.hour_of_day(),
 		"spec": spec,
 	}
+	if type_id == "rain":
+		_post_rain_wind_hours = 0.0
+	elif type_id == "snow":
+		_post_snow_wind_hours = 0.0
 	active_weather_events[type_id] = event
 	changed.emit()
 	return event.duplicate(true)
@@ -381,6 +394,163 @@ func get_weather_event_effects() -> Dictionary:
 	return effects
 
 
+func get_weather_wind_state() -> Dictionary:
+	var wind_config: Dictionary = event_catalog.get("wind_system", {})
+	var result := {
+		"kind": "sunny",
+		"multiplier": float(wind_config.get("sunny_multiplier", 0.70)),
+		"gust_min": float(wind_config.get("sunny_gust_min", 0.90)),
+		"gust_max": float(wind_config.get("sunny_gust_max", 1.10)),
+	}
+	var strongest_active_multiplier := -1.0
+	for type_id in active_weather_events.keys():
+		var event: Dictionary = active_weather_events[type_id]
+		var spec: Dictionary = event.get("spec", {})
+		var multiplier := float(spec.get("weather_wind_multiplier", 0.0))
+		if multiplier <= strongest_active_multiplier:
+			continue
+		strongest_active_multiplier = multiplier
+		result = {
+			"kind": "%s.%s" % [
+				str(type_id),
+				str(event.get("size", "small")),
+			],
+			"multiplier": multiplier,
+			"gust_min": float(spec.get("gust_multiplier_min", 0.90)),
+			"gust_max": float(spec.get("gust_multiplier_max", 1.10)),
+		}
+	if _post_rain_wind_hours > 0.0:
+		var post_multiplier := float(wind_config.get(
+			"post_rain_multiplier",
+			0.85))
+		if post_multiplier > float(result["multiplier"]):
+			result = {
+				"kind": "post_rain",
+				"multiplier": post_multiplier,
+				"gust_min": float(wind_config.get(
+					"post_rain_gust_min",
+					0.90)),
+				"gust_max": float(wind_config.get(
+					"post_rain_gust_max",
+					1.10)),
+			}
+	if _post_snow_wind_hours > 0.0:
+		var post_multiplier := float(wind_config.get(
+			"post_snow_multiplier",
+			0.80))
+		if post_multiplier > float(result["multiplier"]):
+			result = {
+				"kind": "post_snow",
+				"multiplier": post_multiplier,
+				"gust_min": float(wind_config.get(
+					"post_snow_gust_min",
+					0.90)),
+				"gust_max": float(wind_config.get(
+					"post_snow_gust_max",
+					1.10)),
+			}
+	return result
+
+
+func _advance_weather_time(
+		game_hours: float,
+		from_progress: float = -1.0,
+		to_progress: float = -1.0) -> void:
+	var hours := maxf(game_hours, 0.0)
+	if hours <= 0.0:
+		return
+	if from_progress < 0.0:
+		from_progress = GameClock.progress - hours / 24.0
+	if to_progress < 0.0:
+		to_progress = from_progress + hours / 24.0
+	var scheduled_starts: Array[Dictionary] = []
+	for type_id in _scheduled_weather_events.keys():
+		var entry: Dictionary = _scheduled_weather_events[type_id]
+		if bool(entry.get("fired", false)):
+			continue
+		var start_progress := float(entry.get("start_progress", 0.0))
+		if _progress_in_interval(start_progress, from_progress, to_progress):
+			scheduled_starts.append({
+				"type": str(type_id),
+				"entry": entry,
+				"start_progress": start_progress,
+			})
+	scheduled_starts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["start_progress"]) < float(b["start_progress"]))
+	var expired: Array[String] = []
+	var expired_remaining_before: Dictionary = {}
+	_post_rain_wind_hours = maxf(_post_rain_wind_hours - hours, 0.0)
+	_post_snow_wind_hours = maxf(_post_snow_wind_hours - hours, 0.0)
+	for type_id in active_weather_events.keys():
+		var event: Dictionary = active_weather_events[type_id]
+		var remaining_before := float(event.get("remaining_hours", 0.0))
+		event["remaining_hours"] = maxf(
+			remaining_before - hours,
+			0.0)
+		if float(event["remaining_hours"]) <= 0.0:
+			expired.append(str(type_id))
+			expired_remaining_before[str(type_id)] = remaining_before
+	for type_id in expired:
+		_mark_weather_cleared(
+			str(type_id),
+			maxf(hours - float(expired_remaining_before.get(
+				str(type_id),
+				hours)), 0.0))
+		active_weather_events.erase(type_id)
+	for scheduled in scheduled_starts:
+		var type_id := str(scheduled["type"])
+		var entry: Dictionary = scheduled["entry"]
+		entry["fired"] = true
+		if active_weather_events.has(type_id):
+			continue
+		var start_progress := float(scheduled["start_progress"])
+		var overshoot_hours := maxf(
+			(to_progress - start_progress) * 24.0,
+			0.0)
+		var event := trigger_weather_event(
+			type_id,
+			str(entry.get("size", "small")),
+			float(entry.get("duration_hours", 1.0)))
+		event["remaining_hours"] = maxf(
+			float(event.get("duration_hours", 0.0)) - overshoot_hours,
+			0.0)
+		if float(event["remaining_hours"]) <= 0.0:
+			_mark_weather_cleared(type_id, overshoot_hours)
+			active_weather_events.erase(type_id)
+		elif active_weather_events.has(type_id):
+			active_weather_events[type_id] = event
+	if not expired.is_empty() or not scheduled_starts.is_empty():
+		changed.emit()
+
+
+func _mark_weather_cleared(
+		type_id: String,
+		elapsed_after_end_hours: float = 0.0) -> void:
+	var wind_config: Dictionary = event_catalog.get("wind_system", {})
+	if type_id == "rain":
+		_post_rain_wind_hours = maxf(
+			_post_rain_wind_hours,
+			float(wind_config.get("post_rain_hours", 1.5))
+				- maxf(elapsed_after_end_hours, 0.0))
+	elif type_id == "snow":
+		_post_snow_wind_hours = maxf(
+			_post_snow_wind_hours,
+			float(wind_config.get("post_snow_hours", 1.5))
+				- maxf(elapsed_after_end_hours, 0.0))
+
+
+func _progress_in_interval(
+		value: float,
+		from_progress: float,
+		to_progress: float) -> bool:
+	if to_progress <= 1.0:
+		return value >= from_progress - 0.000001 \
+			and value <= to_progress + 0.000001
+	var wrapped := fmod(to_progress, 1.0)
+	return value >= from_progress - 0.000001 \
+		or value <= wrapped + 0.000001
+
+
 func to_dict() -> Dictionary:
 	# 只保存事件的运行参数，spec 会在读档时按当前配置重建，
 	# 避免旧存档把后来调整过的天气数值覆盖回去。
@@ -414,6 +584,9 @@ func to_dict() -> Dictionary:
 		"snow_event": snow_event,
 		"active_weather_events": active_save,
 		"scheduled_weather_events": scheduled_save,
+		"post_rain_wind_hours": _post_rain_wind_hours,
+		"post_snow_wind_hours": _post_snow_wind_hours,
+		"planned_wind_day": _planned_wind_day,
 	}
 
 
@@ -425,6 +598,13 @@ func apply_dict(saved: Dictionary) -> void:
 	_yesterday_rain_force = FORCE_AUTO
 	_fog_force = FORCE_AUTO
 	_snow_force = FORCE_AUTO
+	_post_rain_wind_hours = maxf(
+		float(saved.get("post_rain_wind_hours", 0.0)),
+		0.0)
+	_post_snow_wind_hours = maxf(
+		float(saved.get("post_snow_wind_hours", 0.0)),
+		0.0)
+	_planned_wind_day = int(saved.get("planned_wind_day", -1))
 	var saved_day := int(saved.get("day", -1))
 	var can_restore_daily_state: bool = not saved.is_empty() \
 		and saved_day == GameState.day \
@@ -521,6 +701,10 @@ func _scheduled_event_save_record(
 			float(entry.get("start_progress", 0.0)),
 			0.0,
 			1.0),
+		"start_current_hour": float(entry.get(
+			"start_current_hour",
+			GameClock.DAY_START_HOUR
+				+ float(entry.get("start_progress", 0.0)) * 24.0)),
 		"fired": bool(entry.get("fired", false)),
 	}
 
@@ -579,43 +763,270 @@ func _restore_scheduled_event(
 			float(saved.get("start_progress", 0.0)),
 			0.0,
 			1.0),
+		"start_current_hour": float(saved.get(
+			"start_current_hour",
+			GameClock.DAY_START_HOUR
+				+ float(saved.get("start_progress", 0.0)) * 24.0)),
 		"fired": bool(saved.get("fired", false)),
 	}
 
 
 func _rebuild_auto_weather_schedule() -> void:
 	_scheduled_weather_events.clear()
-	for type_id in AUTO_WEATHER_TYPES:
-		if not _auto_weather_enabled(str(type_id)):
+	var date_info := SeasonCalendar.date_info(day)
+	var season_id := str(date_info.get("season_id", "spring"))
+	if _planned_wind_day != day:
+		_planned_wind_day = day
+		WindField.begin_day_plan(day, season_id)
+	var rain_entry: Dictionary = {}
+	if today_rain:
+		rain_entry = _build_auto_event_entry("rain", season_id)
+	var snow_entry: Dictionary = {}
+	if snow_event and _snow_auto_allowed(date_info):
+		snow_entry = _build_auto_event_entry("snow", season_id)
+	if not rain_entry.is_empty() and not snow_entry.is_empty():
+		var snow_priority := season_id == "winter" \
+			or (season_id == "autumn" \
+				and int(date_info.get("day_in_season", 0)) >= 24)
+		if snow_priority:
+			rain_entry.clear()
+		else:
+			snow_entry.clear()
+	if not rain_entry.is_empty():
+		_scheduled_weather_events["rain"] = rain_entry
+	if not snow_entry.is_empty():
+		_scheduled_weather_events["snow"] = snow_entry
+
+	var precipitation: Dictionary = snow_entry \
+		if not snow_entry.is_empty() else rain_entry
+	var fog_entry: Dictionary = {}
+	if fog_event and _auto_fog_allowed_by_wind():
+		fog_entry = _build_auto_event_entry("fog", season_id)
+		if not fog_entry.is_empty() and not precipitation.is_empty():
+			var rain_end := float(precipitation.get(
+				"start_current_hour",
+				6.0)) + float(precipitation.get(
+					"duration_hours",
+					1.0))
+			var rng := _weather_plan_rng("fog-after-precip")
+			var fog_start := minf(
+				rain_end + rng.randf_range(0.5, 2.0),
+				29.5)
+			fog_entry["start_current_hour"] = fog_start
+			fog_entry["start_progress"] = _progress_from_current_hour(
+				fog_start)
+		if not fog_entry.is_empty() \
+				and not snow_entry.is_empty() \
+				and str(snow_entry.get("size", "")) == "large" \
+				and str(fog_entry.get("size", "")) == "large":
+			fog_entry = _auto_event_entry_with_size(
+				"fog",
+				"medium",
+				float(fog_entry.get("start_current_hour", 6.0)))
+	if not fog_entry.is_empty():
+		_scheduled_weather_events["fog"] = fog_entry
+
+	var cloud_entry: Dictionary = {}
+	if cloud_event:
+		cloud_entry = _build_auto_event_entry("cloud", season_id)
+	if not precipitation.is_empty():
+		var required_cloud := _required_cloud_for_precipitation(
+			precipitation,
+			season_id)
+		cloud_entry = _merge_cloud_entries(cloud_entry, required_cloud)
+	if not cloud_entry.is_empty():
+		_scheduled_weather_events["cloud"] = cloud_entry
+	today_rain = not rain_entry.is_empty()
+	snow_event = not snow_entry.is_empty()
+	fog_event = not fog_entry.is_empty()
+	cloud_event = not cloud_entry.is_empty()
+
+
+func _build_auto_event_entry(
+		type_id: String,
+		season_id: String) -> Dictionary:
+	var start_hour := _auto_start_current_hour(
+		type_id,
+		season_id)
+	if start_hour < 0.0:
+		return {}
+	var rng := _weather_plan_rng(type_id)
+	var weights: Array = season_event_weights(season_id, type_id)
+	var size_id := _weighted_event_size(weights, rng.randf())
+	if size_id == "":
+		return {}
+	var duration_hours := -1.0
+	var duration_override: Variant = event_catalog.get(
+		"season_duration_overrides",
+		{}).get(season_id, {}).get(type_id, {}).get(size_id, [])
+	if duration_override is Array and duration_override.size() >= 2:
+		var duration_rng := _weather_plan_rng(
+			"%s-%s-duration-override" % [type_id, size_id])
+		duration_hours = duration_rng.randf_range(
+			float(duration_override[0]),
+			maxf(float(duration_override[1]), float(duration_override[0])))
+	return _auto_event_entry_with_size(
+		type_id,
+		size_id,
+		start_hour,
+		duration_hours)
+
+
+func _auto_event_entry_with_size(
+		type_id: String,
+		size_id: String,
+		start_hour: float,
+		duration_hours: float = -1.0) -> Dictionary:
+	var spec := weather_event_spec(type_id, size_id)
+	if spec.is_empty():
+		return {}
+	var duration_range: Array = spec.get(
+		"duration_hours",
+		[1.0, 1.0])
+	var minimum_duration := _range_value(
+		duration_range,
+		0,
+		1.0)
+	var maximum_duration := maxf(
+		_range_value(duration_range, 1, minimum_duration),
+		minimum_duration)
+	var rng := _weather_plan_rng("%s-duration" % type_id)
+	var duration := duration_hours
+	if duration < 0.0:
+		duration = rng.randf_range(
+			minimum_duration,
+			maximum_duration)
+	return {
+		"type": type_id,
+		"size": size_id,
+		"duration_hours": maxf(duration, 0.001),
+		"start_current_hour": start_hour,
+		"start_progress": _progress_from_current_hour(start_hour),
+		"fired": false,
+	}
+
+
+func _auto_start_current_hour(
+		type_id: String,
+		season_id: String) -> float:
+	var windows: Array = event_catalog.get(
+		"auto_windows", {}).get(season_id, {}).get(type_id, [])
+	if windows.is_empty():
+		return -1.0
+	var total_length := 0.0
+	for window_value in windows:
+		if window_value is Array and window_value.size() >= 2:
+			total_length += maxf(
+				float(window_value[1]) - float(window_value[0]),
+				0.0)
+	if total_length <= 0.0:
+		return -1.0
+	var rng := _weather_plan_rng("%s-window" % type_id)
+	var roll := rng.randf() * total_length
+	for window_value in windows:
+		if not window_value is Array or window_value.size() < 2:
 			continue
-		var rng := RandomNumberGenerator.new()
-		rng.seed = _stable_seed("auto-weather:%s" % type_id, day)
-		var weights: Array = season_event_weights(
-			str(SeasonCalendar.current_date().get("season_id", "spring")),
-			str(type_id))
-		var size_id := _weighted_event_size(weights, rng.randf())
-		if size_id == "":
-			continue
-		var spec := weather_event_spec(str(type_id), size_id)
-		var duration_range: Array = spec.get(
-			"duration_hours",
-			[1.0, 1.0])
-		var minimum_duration := _range_value(
-			duration_range,
-			0,
-			1.0)
-		var maximum_duration := maxf(
-			_range_value(duration_range, 1, minimum_duration),
-			minimum_duration)
-		_scheduled_weather_events[type_id] = {
-			"type": str(type_id),
-			"size": size_id,
-			"duration_hours": rng.randf_range(
-				minimum_duration,
-				maximum_duration),
-			"start_progress": rng.randf(),
-			"fired": false,
-		}
+		var window_start := float(window_value[0])
+		var window_end := float(window_value[1])
+		var length := maxf(window_end - window_start, 0.0)
+		if roll <= length:
+			return rng.randf_range(window_start, window_end)
+		roll -= length
+	return float(windows[0][0])
+
+
+func _snow_auto_allowed(date_info: Dictionary) -> bool:
+	var season_id := str(date_info.get("season_id", "spring"))
+	var day_in_season := int(date_info.get("day_in_season", 0))
+	var limits: Dictionary = event_catalog.get(
+		"season_snow_limits",
+		{}).get(season_id, {})
+	if season_id == "summer":
+		return false
+	if limits.has("max_day") \
+			and day_in_season > int(limits["max_day"]):
+		return false
+	if limits.has("min_day") \
+			and day_in_season < int(limits["min_day"]):
+		return false
+	return true
+
+
+func _auto_fog_allowed_by_wind() -> bool:
+	if WindField.base_force >= 4.0:
+		return false
+	if WindField.base_force < 3.0:
+		return true
+	return _weather_plan_rng("fog-wind-gate").randf() < 0.5
+
+
+func _required_cloud_for_precipitation(
+		precipitation: Dictionary,
+		season_id: String) -> Dictionary:
+	var precip_size := str(precipitation.get("size", "small"))
+	var cloud_size := "medium" if precip_size == "small" else precip_size
+	var lead_hours := 1.0
+	var lag_hours := 0.5 if season_id == "summer" else 1.0
+	var precip_start := float(precipitation.get(
+		"start_current_hour",
+		6.0))
+	var precip_duration := float(precipitation.get(
+		"duration_hours",
+		1.0))
+	var cloud_start := maxf(precip_start - lead_hours, 6.0)
+	var cloud_duration := lead_hours + precip_duration + lag_hours
+	return _auto_event_entry_with_size(
+		"cloud",
+		cloud_size,
+		cloud_start,
+		cloud_duration)
+
+
+func _merge_cloud_entries(
+		first: Dictionary,
+		second: Dictionary) -> Dictionary:
+	if first.is_empty():
+		return second
+	if second.is_empty():
+		return first
+	var first_start := float(first.get("start_current_hour", 6.0))
+	var second_start := float(second.get("start_current_hour", 6.0))
+	var start_hour := minf(first_start, second_start)
+	var end_hour := maxf(
+		first_start + float(first.get("duration_hours", 1.0)),
+		second_start + float(second.get("duration_hours", 1.0)))
+	var first_rank := int(weather_event_spec(
+		"cloud",
+		str(first.get("size", "small"))).get("rank", 1))
+	var second_rank := int(weather_event_spec(
+		"cloud",
+		str(second.get("size", "small"))).get("rank", 1))
+	var cloud_size := str(second.get(
+		"size",
+		"small")) if second_rank >= first_rank else str(first.get(
+			"size",
+			"small"))
+	return _auto_event_entry_with_size(
+		"cloud",
+		cloud_size,
+		start_hour,
+		end_hour - start_hour)
+
+
+func _progress_from_current_hour(current_hour: float) -> float:
+	var normalized_hour := current_hour
+	if normalized_hour < GameClock.DAY_START_HOUR:
+		normalized_hour += 24.0
+	return clampf(
+		(normalized_hour - GameClock.DAY_START_HOUR) / 24.0,
+		0.0,
+		0.99999)
+
+
+func _weather_plan_rng(kind: String) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _stable_seed("auto-weather:%s" % kind, day)
+	return rng
 
 
 func _start_scheduled_weather_events() -> void:
@@ -694,6 +1105,9 @@ func snapshot() -> Dictionary:
 		"active_weather_events": get_active_weather_events(),
 		"scheduled_weather_events": get_scheduled_weather_events(),
 		"weather_event_effects": get_weather_event_effects(),
+		"wind": WindField.snapshot(),
+		"post_rain_wind_hours": _post_rain_wind_hours,
+		"post_snow_wind_hours": _post_snow_wind_hours,
 	}
 
 

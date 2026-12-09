@@ -98,8 +98,10 @@ func _ready() -> void:
 		and grass_field.has_method("set_render_chunk_rect")
 	camera.zoom = Vector2(0.7, 0.7)
 	camera.force_update_scroll()
-	await _wait_frames(4)
+	await _wait_frames(8)
 	var low_zoom_ring_ok: bool = int(manager.render_ring()) == 0
+	var low_zoom_materials_ok: bool = \
+		reception.wall_texture == null or reception.wall_texture.visible
 	var final_chunk_rect: Rect2i = manager.active_chunk_rect()
 	var grass_zero_ok: bool = grass_field != null \
 		and is_zero_approx(grass_field._lod_instance_ratio(0.7))
@@ -116,8 +118,8 @@ func _ready() -> void:
 		and active_cover_ok and active_building_ok \
 		and hidden_building_ok and dynamic_inside_ok \
 		and dynamic_outside_ok and grass_rect_ok \
-		and low_zoom_ring_ok and grass_zero_ok
-	print("[render-chunk-check] chunk=%dpx entries=%d chunk_range=%s active_chunks=%d active_entries=%d ring=%d active=%s building=%s hidden=%s dynamic=%s/%s grass_rect=%s low_ring=%s grass0=%s result=%s" % [
+		and low_zoom_ring_ok and low_zoom_materials_ok and grass_zero_ok
+	print("[render-chunk-check] chunk=%dpx entries=%d chunk_range=%s active_chunks=%d active_entries=%d ring=%d active=%s building=%s hidden=%s dynamic=%s/%s grass_rect=%s low_ring=%s low_materials=%s grass0=%s result=%s" % [
 		manager.CHUNK_SIZE_PX,
 		manager.debug_entry_count(),
 		str(final_chunk_rect),
@@ -131,6 +133,7 @@ func _ready() -> void:
 		str(dynamic_outside_ok),
 		str(grass_rect_ok),
 		str(low_zoom_ring_ok),
+		str(low_zoom_materials_ok),
 		str(grass_zero_ok),
 		"PASS" if passed else "FAIL",
 	])

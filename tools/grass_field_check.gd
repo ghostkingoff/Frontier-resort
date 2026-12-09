@@ -39,6 +39,35 @@ func _ready() -> void:
 			failed += 1
 		var original_speed := GameClock.speed
 		var original_paused := GameClock.paused
+		var original_wind_level := WindField.level_index
+		var original_wind_season := WindField.season_id()
+		WindField.set_season("spring")
+		var wind_levels_ok := true
+		for level in range(WindField.LEVEL_COUNT):
+			WindField.set_level(level)
+			var expected_normalized := float(level) / float(
+				WindField.LEVEL_COUNT - 1)
+			wind_levels_ok = wind_levels_ok \
+				and is_equal_approx(
+					WindField.normalized_strength(),
+					expected_normalized) \
+				and is_equal_approx(
+					WindField.base_force,
+					float(level))
+		WindField.set_level(4)
+		field.call("_sync_wind_field_state")
+		var maximum_grass_wind_ok := is_equal_approx(
+			float(field.blade_material.get_shader_parameter(
+				"wind_strength_px")),
+			field.profile.wind_amplitude_px
+				* WindField.effective_multiplier())
+		if not maximum_grass_wind_ok:
+			push_error("[grass-field-check] maximum wind scale is wrong")
+			failed += 1
+		WindField.set_level(original_wind_level)
+		if not wind_levels_ok:
+			push_error("[grass-field-check] global wind levels are wrong")
+			failed += 1
 		GameClock.paused = false
 		GameClock.speed = GameClock.Speed.X1
 		var wind_before := field.wind_time_seconds()
@@ -52,12 +81,23 @@ func _ready() -> void:
 		wind_before = field.wind_time_seconds()
 		field._advance_wind_time(1.0)
 		var wind_paused := field.wind_time_seconds() - wind_before
-		if not is_equal_approx(wind_x4, wind_x1 * 4.0) \
+		if not is_equal_approx(wind_x1, 1.0) \
+				or not is_equal_approx(wind_x4, wind_x1 * 4.0) \
 				or not is_zero_approx(wind_paused):
 			push_error("[grass-field-check] wind did not follow game speed")
 			failed += 1
+		GameClock.paused = false
+		wind_before = field.wind_time_seconds()
+		WindField.advance_game_hours(1.0)
+		var skipped_wind_seconds := field.wind_time_seconds() - wind_before
+		if not is_equal_approx(
+				skipped_wind_seconds,
+				GameClock.cycle_length_seconds / 24.0):
+			push_error("[grass-field-check] skipped game hour used wrong wind units")
+			failed += 1
 		GameClock.speed = original_speed
 		GameClock.paused = original_paused
+		WindField.set_season(original_wind_season)
 		var original_season := SeasonCalendar.current_season_id()
 		var season_counts := {}
 		for season_id in ["spring", "summer", "autumn", "winter"]:
@@ -81,9 +121,9 @@ func _ready() -> void:
 		if palette_distance > 0.12:
 			push_error("[grass-field-check] summer palette differs too much")
 			failed += 1
-		if not is_zero_approx(float(field.blade_material.get_shader_parameter(
-				"wind_strength_px"))):
-			push_error("[grass-field-check] winter grass is not static")
+		if float(field.blade_material.get_shader_parameter(
+				"wind_strength_px")) <= 0.001:
+			push_error("[grass-field-check] winter wind is unexpectedly off")
 			failed += 1
 		if field.profile.winter_short_height_px \
 				>= field.profile.winter_tall_height_px:
@@ -95,16 +135,33 @@ func _ready() -> void:
 				or not field.is_base_cell_eligible(test_cell):
 			push_error("[grass-field-check] default wild cell is not eligible")
 			failed += 1
+		var chunk_builds_before := field.debug_chunk_build_count()
 		world.set_ground(test_cell, World.GROUND_PATH)
+		var paving_without_rebuild := \
+			field.debug_chunk_build_count() == chunk_builds_before
 		if field.is_cell_eligible(test_cell) \
 				or field.is_base_cell_eligible(test_cell):
 			push_error("[grass-field-check] paved cell still generates grass")
 			failed += 1
 		world.set_ground(test_cell, World.GROUND_WILD)
+		var restoring_reused_instances := \
+			field.debug_chunk_build_count() == chunk_builds_before
 		if not field.is_cell_eligible(test_cell) \
 				or not field.is_base_cell_eligible(test_cell):
 			push_error("[grass-field-check] restored wild cell lost grass")
 			failed += 1
+		if not paving_without_rebuild:
+			push_error("[grass-field-check] paving rebuilt a grass chunk")
+			failed += 1
+		if not restoring_reused_instances:
+			push_error("[grass-field-check] restoring wild cell rebuilt instead of reusing")
+			failed += 1
+		print("[grass-field-check] incremental paving: no_rebuild=%s restore_reuses=%s builds=%d→%d" % [
+			str(paving_without_rebuild),
+			str(restoring_reused_instances),
+			chunk_builds_before,
+			field.debug_chunk_build_count(),
+		])
 		world.set_ground(test_cell, World.GROUND_WATER)
 		if field.is_cell_eligible(test_cell) \
 				or not field.is_base_cell_eligible(test_cell):
@@ -278,6 +335,39 @@ func _ready() -> void:
 				break
 		if not terrain_mask_verified:
 			push_error("[grass-field-check] no building terrain mask was tested")
+			failed += 1
+		var footprint_mask_verified := false
+		for building_value in world.buildings:
+			var building := building_value as Building
+			if building == null or not building.blocks_grass_footprint_growth():
+				continue
+			for y in range(building.cell.y, building.cell.y + building.footprint.y):
+				for x in range(building.cell.x, building.cell.x + building.footprint.x):
+					if not field.is_building_terrain_blocked_at(
+							world.cell_center(Vector2i(x, y))):
+						push_error(
+							"[grass-field-check] building footprint mask is missing")
+						failed += 1
+					footprint_mask_verified = true
+			break
+		if not footprint_mask_verified:
+			push_error("[grass-field-check] no building footprint mask was tested")
+			failed += 1
+		var lamp_probe := Building.new()
+		lamp_probe.data = DataRegistry.get_building("street_lamp")
+		var pine_probe := Building.new()
+		pine_probe.data = DataRegistry.get_building("landscape_pine")
+		var lodge_probe := Building.new()
+		lodge_probe.data = DataRegistry.get_building("lodge_ordinary")
+		var footprint_exempt_ok := not lamp_probe.blocks_grass_footprint_growth() \
+			and not pine_probe.blocks_grass_footprint_growth() \
+			and lodge_probe.blocks_grass_footprint_growth()
+		lamp_probe.free()
+		pine_probe.free()
+		lodge_probe.free()
+		if not footprint_exempt_ok:
+			push_error(
+				"[grass-field-check] lamp/pine grass footprint exemption is wrong")
 			failed += 1
 		var spring := main.get_node_or_null(
 			"SpringWorldLighting") as SpringWorldLighting

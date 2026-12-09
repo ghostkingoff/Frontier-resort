@@ -27,12 +27,9 @@
   "rain_puddle_formation_hours": 1.25,
   "rain_puddle_linger_hours": 3.0,
   "rain_puddle_dry_hours": 1.5,
-  "rain_ripple_strength": 0.76,
   "rain_particle_amount": 120,
-  "rain_ripple_particle_amount": 72,
   "rain_reflection_scale": 0.5,
   "rain_reflection_strength": 0.85,
-  "rain_ripple_uv_strength": 0.018,
   "snow_particle_amount": 420,
   "snow_particle_lifetime": 8.0,
   "snow_fall_speed": 68.0,
@@ -49,6 +46,10 @@
   "snow_cover_pixel_size_px": 4.0,
   "snow_cover_y_compression": 1.414214,
   "snow_cover_color": "#dbe9f1",
+  "snow_slush_color": "#a9b4b3",
+  "snow_slush_wet_rate_hours": 0.30,
+  "snow_slush_melt_rate_hours": 0.75,
+  "snow_slush_dry_rate_hours": 0.60,
   "snow_object_coverage_scale": 1.0,
   "size_visual_profiles": {
     "rain": {
@@ -87,8 +88,7 @@
         "formation_scale": 1.25,
         "linger_scale": 0.72,
         "dry_scale": 0.8,
-        "reflection_scale": 0.82,
-        "ripple_scale": 0.72
+        "reflection_scale": 0.82
       },
       "medium": {
         "threshold_offset": 0.0,
@@ -99,8 +99,7 @@
         "formation_scale": 1.0,
         "linger_scale": 1.0,
         "dry_scale": 1.0,
-        "reflection_scale": 1.0,
-        "ripple_scale": 1.0
+        "reflection_scale": 1.0
       },
       "large": {
         "threshold_offset": -0.025,
@@ -111,8 +110,7 @@
         "formation_scale": 0.8,
         "linger_scale": 1.35,
         "dry_scale": 1.3,
-        "reflection_scale": 1.12,
-        "ripple_scale": 1.18
+        "reflection_scale": 1.12
       }
     },
     "snow_fall": {
@@ -225,6 +223,8 @@
   "fog_sunrise_transition_hours": 0.5,
   "god_rays": {
     "energy": 1.0,
+    "gold_tint_color": "#ffd36a",
+    "gold_tint_mix": 0.20,
     "layer_alpha": 0.055,
     "spot_fade_start_px": 24.0,
     "spot_fade_end_px": 160.0,

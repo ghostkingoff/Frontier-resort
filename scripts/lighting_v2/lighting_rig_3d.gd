@@ -654,7 +654,7 @@ func set_lamps(light_specs: Array) -> void:
 			page_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 
-func refresh_shadow_maps() -> void:
+func refresh_shadow_maps(player_always: bool = true) -> void:
 	var sun_viewport := sun_pass.get("viewport") as SubViewport
 	if sun_viewport != null:
 		sun_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -666,7 +666,9 @@ func refresh_shadow_maps() -> void:
 		building_sun_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var player_sun_viewport := player_sun_pass.get("viewport") as SubViewport
 	if player_sun_viewport != null:
-		player_sun_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		player_sun_viewport.render_target_update_mode = \
+			SubViewport.UPDATE_ALWAYS if player_always \
+			else SubViewport.UPDATE_ONCE
 	for index in range(active_lamp_page_count):
 		var viewport := lamp_passes[index].get("viewport") as SubViewport
 		if viewport != null:

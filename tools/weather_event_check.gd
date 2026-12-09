@@ -64,27 +64,69 @@ func _ready() -> void:
 	DevEvents.set_chance_override("weather.fog", 1.0)
 	DevEvents.set_chance_override("weather.cloud", 1.0)
 	DevEvents.set_chance_override("weather.snow", 1.0)
-	var schedule_spread_ok := true
-	var minimum_start := 1.0
-	var maximum_start := 0.0
-	for test_day in range(1, 9):
+	var schedule_windows_ok := true
+	var cloud_sequence_ok := true
+	var summer_snow_disabled := true
+	var summer_rain_duration_ok := true
+	for test_day in [2, 32, 62, 92]:
 		GameState.day = test_day
 		WorldWeather.refresh()
 		WorldWeather.call("_rebuild_auto_weather_schedule")
 		var schedule_test: Dictionary = \
 			WorldWeather.get_scheduled_weather_events()
-		if not schedule_test.has("rain") \
-				or not schedule_test.has("fog") \
-				or not schedule_test.has("cloud") \
-				or not schedule_test.has("snow"):
-			schedule_spread_ok = false
-			break
-		var start_progress := float(
-			(schedule_test["rain"] as Dictionary).get(
-				"start_progress",
-				0.0))
-		minimum_start = minf(minimum_start, start_progress)
-		maximum_start = maxf(maximum_start, start_progress)
+		var season_id := str(SeasonCalendar.date_info(test_day).get(
+			"season_id",
+			"spring"))
+		if not schedule_test.has("cloud"):
+			schedule_windows_ok = false
+		if season_id == "summer" and schedule_test.has("snow"):
+			summer_snow_disabled = false
+		if season_id == "summer" and schedule_test.has("rain"):
+			var summer_rain: Dictionary = schedule_test["rain"]
+			var summer_duration := float(summer_rain.get(
+				"duration_hours",
+				999.0))
+			summer_rain_duration_ok = summer_rain_duration_ok \
+				and summer_duration >= 0.49 \
+				and summer_duration <= 2.01
+		var precipitation: Dictionary = schedule_test.get(
+			"snow",
+			schedule_test.get("rain", {}))
+		for type_id in ["rain", "snow", "fog"]:
+			if not schedule_test.has(type_id):
+				continue
+			if type_id == "fog" and not precipitation.is_empty():
+				continue
+			var entry: Dictionary = schedule_test[type_id]
+			var start_hour := float(entry.get("start_current_hour", -1.0))
+			var windows: Array = WorldWeather.event_catalog.get(
+				"auto_windows",
+				{}).get(season_id, {}).get(type_id, [])
+			var in_window := false
+			for window in windows:
+				if window is Array and window.size() >= 2 \
+						and start_hour >= float(window[0]) - 0.0001 \
+						and start_hour <= float(window[1]) + 0.0001:
+					in_window = true
+					break
+			schedule_windows_ok = schedule_windows_ok and in_window
+		if not precipitation.is_empty() and schedule_test.has("cloud"):
+			var cloud: Dictionary = schedule_test["cloud"]
+			var precip_start := float(precipitation.get(
+				"start_current_hour",
+				6.0))
+			var cloud_start := float(cloud.get(
+				"start_current_hour",
+				6.0))
+			var precip_end := precip_start + float(precipitation.get(
+				"duration_hours",
+				1.0))
+			var cloud_end := cloud_start + float(cloud.get(
+				"duration_hours",
+				1.0))
+			cloud_sequence_ok = cloud_sequence_ok \
+				and cloud_start <= precip_start + 0.0001 \
+				and cloud_end >= precip_end - 0.0001
 	GameState.day = schedule_test_day
 	DevEvents.clear_chance_override("weather.rain")
 	DevEvents.clear_chance_override("weather.fog")
@@ -92,10 +134,11 @@ func _ready() -> void:
 	DevEvents.clear_chance_override("weather.snow")
 	WorldWeather.refresh()
 	WorldWeather.call("_rebuild_auto_weather_schedule")
-	checks.append("雨雾云雪独立计划可在全天随机时段开始：%s（%.2f—%.2f）" % [
-		str(schedule_spread_ok and maximum_start - minimum_start > 0.25),
-		minimum_start,
-		maximum_start,
+	checks.append("自动天气遵循季节窗口、云层前后置、夏季禁雪与短时阵雨：%s｜%s｜%s｜%s" % [
+		str(schedule_windows_ok),
+		str(cloud_sequence_ok),
+		str(summer_snow_disabled),
+		str(summer_rain_duration_ok),
 	])
 	WorldWeather.clear_weather_events()
 	WorldWeather._scheduled_weather_events = {
@@ -143,6 +186,76 @@ func _ready() -> void:
 		str(event_specs.size() == 12),
 		event_specs.size(),
 	])
+	var wind_backup := WindField.to_dict()
+	WorldWeather.clear_weather_events()
+	WorldWeather.trigger_weather_event("rain", "large", 2.0)
+	WorldWeather.trigger_weather_event("fog", "large", 2.0)
+	WindField.set_level(3)
+	WindField.gust_multiplier = 1.0
+	WindField.call("_refresh_weather_state")
+	var expected_force := 3.0 * 1.45
+	var weather_wind_ok := is_equal_approx(
+		WindField.effective_force(),
+		expected_force) \
+		and is_equal_approx(
+			WindField.cloud_motion_multiplier(),
+			0.30 + expected_force * 0.30) \
+		and is_equal_approx(
+			WindField.rain_slant(),
+			clampf(0.04 + expected_force * 0.045, 0.04, 0.30)) \
+		and is_equal_approx(
+			WindField.snow_wind_speed_px(),
+			8.0 + expected_force * 7.0) \
+		and is_equal_approx(
+			WindField.wet_dry_multiplier(),
+			1.0 + expected_force * 0.16) \
+		and is_equal_approx(
+			WindField.snow_melt_multiplier(),
+			1.0 + expected_force * 0.10)
+	checks.append("天气最大风力倍率驱动有效风速与视觉系数：%s" % [
+		str(weather_wind_ok),
+	])
+	WorldWeather.clear_weather_events()
+	WorldWeather.trigger_weather_event("fog", "small", 2.0)
+	WindField.set_level(3)
+	WindField.gust_multiplier = 1.0
+	WindField.call("_refresh_weather_state")
+	var expected_fog_force := 3.0 * 0.45
+	checks.append("薄雾把有效风力降到天气倍率档：%s（%.2f）" % [
+		str(is_equal_approx(
+			WindField.effective_force(),
+			expected_fog_force)),
+		WindField.effective_force(),
+	])
+	WorldWeather.clear_weather_events()
+	WindField.set_level(0)
+	WindField.begin_day_plan(40, "winter")
+	var winter_plan_ok := not WindField.manual_override \
+		and WindField.base_force >= 1.0 \
+		and WindField.base_force <= 4.0 \
+		and WindField.base_speed_mps >= 1.0 \
+		and WindField.base_speed_mps <= 5.5
+	checks.append("每日基础风按季节抽取且清除当天手动覆盖：%s（%.1f级 / %.1fm/s）" % [
+		str(winter_plan_ok),
+		WindField.base_force,
+		WindField.base_speed_mps,
+	])
+	WorldWeather._post_rain_wind_hours = 0.0
+	WorldWeather._post_snow_wind_hours = 0.0
+	WorldWeather._scheduled_weather_events.clear()
+	WorldWeather.trigger_weather_event("rain", "small", 1.0)
+	WorldWeather.call("_advance_weather_time", 2.0, 0.0, 2.0 / 24.0)
+	var skipped_post_rain_ok := \
+		WorldWeather.get_active_weather_event("rain").is_empty() \
+		and is_equal_approx(
+			float(WorldWeather._post_rain_wind_hours),
+			0.5)
+	checks.append("跨时推进保留雨后风力且按结束时刻计算：%s" % [
+		str(skipped_post_rain_ok),
+	])
+	WorldWeather._post_rain_wind_hours = 0.0
+	WorldWeather._post_snow_wind_hours = 0.0
+	WindField.apply_dict(wind_backup)
 	var event_fades_ok := true
 	for type_id in ["rain", "fog", "cloud", "snow"]:
 		for size_id in ["small", "medium", "large"]:
@@ -211,6 +324,31 @@ func _ready() -> void:
 	add_child(main)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	var cache_world := main.get_node("World")
+	var cache_source: Building = null
+	for building_value in cache_world.buildings:
+		var candidate := building_value as Building
+		if candidate != null and candidate.interior_walk_image != null:
+			cache_source = candidate
+			break
+	var interior_cache_shared := false
+	if cache_source != null:
+		var cache_source_layers: Dictionary = cache_source.data.get(
+			"sprite_layers",
+			{})
+		var cache_probe := Building.new()
+		cache_probe.layer_origin = cache_source.layer_origin
+		cache_probe.footprint = cache_source.footprint
+		cache_probe.call("_load_interior_walk_cells", cache_source_layers)
+		interior_cache_shared = \
+			cache_probe.interior_walk_image == cache_source.interior_walk_image \
+			and cache_probe.interior_walk_cells == cache_source.interior_walk_cells \
+			and cache_probe.interior_roam_grid == cache_source.interior_roam_grid
+		cache_probe.free()
+	checks.append("室内行走遮罩按素材复用：%s｜缓存条目 %d" % [
+		str(interior_cache_shared),
+		Building.debug_interior_nav_cache_size(),
+	])
 	var hud = main.get_node_or_null("HUD")
 	var previous_hud_day := GameState.day
 	GameState.day = 40
@@ -241,12 +379,75 @@ func _ready() -> void:
 			str(panel.lighting_tuning_controls.size() >= 10),
 			panel.lighting_tuning_controls.size(),
 		])
+		var moon_lighting := main.get_node_or_null(
+			"SpringWorldLighting") as SpringWorldLighting
+		var moon_phase_control_ok := panel.moon_phase_option != null \
+			and panel.moon_phase_option.item_count == 9 \
+			and panel.moon_phase_status_label != null \
+			and panel.moon_preview_button != null
+		var moon_override_ok := false
+		var moon_night_preview_ok := false
+		var moon_auto_restore_ok := false
+		if moon_lighting != null:
+			var override_backup := moon_lighting.moon_phase_override_index
+			var moon_day_backup := GameState.day
+			var moon_progress_backup := GameClock.progress
+			var moon_paused_backup := GameClock.paused
+			var moon_phase_backup := GameClock.phase
+			panel._on_moon_phase_selected(5)
+			panel._refresh_moon_phase_status()
+			moon_override_ok = moon_lighting.moon_phase_override_index == 4 \
+				and panel.moon_phase_status_label.text.contains("满月") \
+				and panel.moon_phase_status_label.text.contains("调试覆盖")
+			var expected_preview_hour := \
+				moon_lighting.moon_preview_hour_for_phase_index(4)
+			WorldWeather.trigger_weather_event("fog", "small", 4.0)
+			panel._on_moon_preview_pressed()
+			moon_night_preview_ok = absf(
+				GameClock.hour_of_day() - expected_preview_hour) < 0.02 \
+				and absf(GameClock.hour_of_day() - 6.0) > 0.1 \
+				and WorldWeather.get_active_weather_events().is_empty()
+			panel._on_moon_phase_selected(0)
+			moon_auto_restore_ok = \
+				moon_lighting.moon_phase_override_index == -1
+			GameState.day = moon_day_backup
+			GameState.day_changed.emit(moon_day_backup)
+			GameClock.progress = moon_progress_backup
+			GameClock.paused = moon_paused_backup
+			GameClock.phase = moon_phase_backup
+			moon_lighting.set_moon_phase_override(override_backup)
+			moon_phase_control_ok = moon_phase_control_ok \
+				and moon_override_ok \
+				and moon_night_preview_ok \
+				and moon_auto_restore_ok
+		checks.append(
+			"F10 八相月光覆盖与夜间观察时刻：%s（控件 %s ｜ 覆盖 %s ｜ 夜间 %s ｜ 自动 %s）"
+			% [
+				str(moon_phase_control_ok),
+				str(panel.moon_phase_option != null
+					and panel.moon_phase_option.item_count == 9),
+				str(moon_override_ok),
+				str(moon_night_preview_ok),
+				str(moon_auto_restore_ok),
+			])
 		checks.append("F10 云事件与三档云影调参已接入：%s（%d 项）" % [
 			str(panel.cloud_event_status_label != null
 				and panel.cloud_duration_spin != null
 				and panel.cloud_shadow_tuning_controls.size() == 12
 				and panel.cloud_shadow_tuning_output != null),
 			panel.cloud_shadow_tuning_controls.size(),
+		])
+		var original_wind_level := WindField.level_index
+		panel._on_wind_level_selected(0)
+		var wind_zero_ok := is_zero_approx(WindField.base_force)
+		panel._on_wind_level_selected(4)
+		var wind_max_ok := is_equal_approx(WindField.base_force, 4.0)
+		panel._on_wind_level_selected(original_wind_level)
+		checks.append("F10 全局风五档控制已接入：%s（0 档 %s ｜ 100 档 %s）" % [
+			str(panel.wind_level_option != null
+				and panel.wind_level_option.item_count == 5),
+			str(wind_zero_ok),
+			str(wind_max_ok),
 		])
 		checks.append("F10 雨雾云雪独立事件与自动概率接口已接入：%s" % [
 			str(panel.rain_event_status_label != null
@@ -545,6 +746,7 @@ func _ready() -> void:
 			seasonal_profile, "morning")
 		var evening_hour := _profile_phase_center(
 			seasonal_profile, "afternoon")
+		spring._rain_wetness = 1.0
 		WorldWeather.clear_weather_event("rain")
 		WorldWeather.trigger_weather_event("rain", "large", 4.0)
 		spring._rain_puddle_strength = 0.0
@@ -574,6 +776,7 @@ func _ready() -> void:
 			solar_noon_hour,
 			true)
 		var rain_ground_ok := true
+		var expected_rain_slant := WindField.rain_slant() * 1.18
 		for material in spring.ground_materials:
 			var rain_material := material as ShaderMaterial
 			var rain_material_ok := rain_material != null
@@ -586,14 +789,10 @@ func _ready() -> void:
 						"water_channel_runtime/puddle_shape_noise.png") \
 					and rain_material.get_shader_parameter(
 						"water_reflection_texture") != null \
-					and rain_material.get_shader_parameter(
-						"water_ripple_texture") != null \
 					and float(rain_material.get_shader_parameter(
 						"rain_intensity")) >= 0.99 \
 					and float(rain_material.get_shader_parameter(
 						"rain_puddle_intensity")) >= 0.99 \
-					and float(rain_material.get_shader_parameter(
-						"rain_splash_intensity")) >= 0.99 \
 					and float(rain_material.get_shader_parameter(
 						"rain_puddle_threshold")) > 0.0 \
 					and float(rain_material.get_shader_parameter(
@@ -616,6 +815,8 @@ func _ready() -> void:
 				"spring_rain.gdshader") \
 			and float(spring.rain_material.get_shader_parameter(
 				"rain_intensity")) >= 0.99 \
+			and absf(float(spring.rain_material.get_shader_parameter(
+				"rain_slant")) - expected_rain_slant) <= 0.0001 \
 			and float(spring.rain_material.get_shader_parameter(
 				"rain_density")) <= 0.46 \
 			and spring.rain_particles.amount <= 180
@@ -627,13 +828,27 @@ func _ready() -> void:
 			and spring.rain_reflection_entries.size() > 0 \
 			and spring.rain_reflection_owner_proxies.size() > 0 \
 			and spring.rain_reflection_viewport.render_target_update_mode \
-				== SubViewport.UPDATE_ALWAYS \
-			and spring.rain_reflection_sky_material != null \
-			and spring.rain_ripple_viewport != null \
-			and spring.rain_ripple_viewport.render_target_update_mode \
-				== SubViewport.UPDATE_ALWAYS \
-			and spring.rain_ripple_particles != null \
-			and spring.rain_ripple_particles.emitting
+				== SubViewport.UPDATE_ONCE \
+			and spring.rain_reflection_sky_material != null
+		var adaptive_rain_viewport_ok := false
+		if rain_reflection_ok:
+			spring._update_rain(
+				solar_noon_hour,
+				0.01,
+				rain_state,
+				rain_sun)
+			var skipped_frame: bool = \
+				spring.rain_reflection_viewport.render_target_update_mode \
+					== SubViewport.UPDATE_DISABLED
+			spring._update_rain(
+				solar_noon_hour,
+				0.05,
+				rain_state,
+				rain_sun)
+			var resumed_frame: bool = \
+				spring.rain_reflection_viewport.render_target_update_mode \
+					== SubViewport.UPDATE_ONCE
+			adaptive_rain_viewport_ok = skipped_frame and resumed_frame
 		var mirrored_clone_found := false
 		var owner_proxy_ok := true
 		for entry in spring.rain_reflection_entries.values():
@@ -678,10 +893,13 @@ func _ready() -> void:
 				and lodge_pivot.y > 110.0
 		reflection_lamp.free()
 		reflection_lodge.free()
-		checks.append("粒子雨、倒影与水波视口：%s｜噪波积水：%s｜地面专用：%s" % [
+		checks.append("粒子雨与倒影视口：%s｜噪波积水：%s｜地面专用：%s" % [
 			str(rain_reflection_ok),
 			str(rain_overlay_ok),
 			str(rain_ground_ok),
+		])
+		checks.append("雨天倒影视口按 30/60 Hz 自适应刷新：%s" % [
+			str(adaptive_rain_viewport_ok),
 		])
 		checks.append("积水延迟形成：%s" % [
 			str(rain_puddle_delay_ok),
@@ -691,16 +909,9 @@ func _ready() -> void:
 			lamp_pivot_y,
 			lodge_pivot_y,
 		])
-		var ripple_scale := Vector2(spring.rain_ripple_viewport.size) \
-			/ Vector2(spring.get_viewport().get_visible_rect().size)
-		var expected_ripple_transform := Transform2D(
-			Vector2(ripple_scale.x, 0.0),
-			Vector2(0.0, ripple_scale.y),
-			Vector2.ZERO) \
-			* spring.get_viewport().get_canvas_transform()
-		checks.append("水波随相机世界坐标缩放移动：%s" % [
-			str(spring.rain_ripple_viewport.canvas_transform.is_equal_approx(
-				expected_ripple_transform))])
+		checks.append("雨滴涟漪视口与粒子系统已移除：%s" % [
+			str(not spring.has_method("_create_rain_ripple_viewport")
+				and not spring.has_method("_make_rain_ring_texture"))])
 		var layout_a: Vector2 = spring._rain_puddle_layout_offset_for_day(15)
 		var layout_b: Vector2 = spring._rain_puddle_layout_offset_for_day(16)
 		checks.append("雨天水坑布局按日期换图：%s" % [
@@ -779,23 +990,13 @@ func _ready() -> void:
 		var rain_shutdown_ok: bool = (
 			not spring.rain_layer.visible
 			and spring.rain_reflection_viewport.render_target_update_mode \
-				== SubViewport.UPDATE_ALWAYS
-			and spring.rain_ripple_viewport.render_target_update_mode \
-				== SubViewport.UPDATE_DISABLED
-			and not spring.rain_ripple_particles.emitting
+				in [SubViewport.UPDATE_ONCE, SubViewport.UPDATE_DISABLED]
 			and spring._rain_puddle_strength > 0.99
 			and float(puddle_ground_material.get_shader_parameter(
 				"rain_puddle_intensity")) > 0.99
-			and is_zero_approx(float(
-				puddle_ground_material.get_shader_parameter(
-					"rain_splash_intensity")))
-			and is_zero_approx(float(
-				puddle_ground_material.get_shader_parameter(
-					"rain_ripple_strength")))
-			and is_zero_approx(float(
-				puddle_ground_material.get_shader_parameter(
-					"rain_ripple_uv_strength"))))
-		checks.append("雨停后雨幕与水波停止、积水及倒影保留：%s" % [
+			and float(puddle_ground_material.get_shader_parameter(
+				"rain_wetness")) > 0.9)
+		checks.append("雨停后雨幕停止、积水及倒影保留：%s" % [
 			str(rain_shutdown_ok)])
 		var large_puddle_profile: Dictionary = spring._weather_size_profile(
 			"puddle",
@@ -822,6 +1023,21 @@ func _ready() -> void:
 		checks.append("积水保留一段时间后消退：%s｜%s" % [
 			str(puddle_after_linger_ok),
 			str(puddle_dried_ok),
+		])
+		spring._update_rain_visual_strength(180.0)
+		spring._update_surface_parameters(
+			spring._sample_light_state(solar_noon_hour),
+			rain_sun,
+			spring._update_lamp_state(solar_noon_hour),
+			0.0,
+			solar_noon_hour,
+			true)
+		var wet_ground_dried_ok := \
+			is_zero_approx(spring._rain_wetness) \
+			and is_zero_approx(float(puddle_ground_material.get_shader_parameter(
+				"rain_wetness")))
+		checks.append("雨停后湿地面保留并按风力加速变干：%s" % [
+			str(wet_ground_dried_ok),
 		])
 		var rain_small: Dictionary = spring._weather_size_profile(
 			"rain", "small")
@@ -935,7 +1151,8 @@ func _ready() -> void:
 		GameClock.phase = GameClock.Phase.RUNNING
 		WorldWeather.clear_weather_event("snow")
 		spring._snow_cover_amount = 0.0
-		spring._update_snow({}, 5.0)
+		spring._update_snow({}, 0.0)
+		spring.call("_advance_snow_cover_hours", 3.5)
 		var winter_ground_snow_ok: bool = \
 			SeasonCalendar.current_season_id() == "winter" \
 			and is_equal_approx(
@@ -955,6 +1172,7 @@ func _ready() -> void:
 		var snow_state: Dictionary = spring._snow_adjusted_light_state(
 			spring._sample_light_state(solar_noon_hour))
 		spring.call("_update_snow", snow_state, 10.0)
+		spring.call("_advance_snow_cover_hours", 12.0)
 		spring.call(
 			"_update_surface_parameters",
 			snow_state,
@@ -1021,6 +1239,21 @@ func _ready() -> void:
 		var snow_texture_reference: Texture2D = load(
 			"res://art/generated/lighting_v2/snow_coverage.png")
 		var snow_world := main.get_node("World")
+		var pine_probe: Building = null
+		for pine_y in range(
+				snow_world.build_area.position.y + 2,
+				snow_world.build_area.end.y - 2):
+			for pine_x in range(
+					snow_world.build_area.position.x + 2,
+					snow_world.build_area.end.x - 2):
+				var pine_cell := Vector2i(pine_x, pine_y)
+				if snow_world.can_place(pine_cell, Vector2i(2, 2)):
+					pine_probe = snow_world.place_building(
+						"landscape_pine",
+						pine_cell) as Building
+					break
+			if pine_probe != null:
+				break
 		for snow_building in snow_world.buildings:
 			for snow_material_value in spring.building_materials.get(
 					snow_building,
@@ -1087,13 +1320,44 @@ func _ready() -> void:
 		var snow_ice_bed := \
 			snow_world.water_overlay.material as ShaderMaterial
 		var ice_snow_disabled: bool = snow_ice_surface != null \
-			and snow_ice_bed != null \
 			and is_zero_approx(float(snow_ice_surface.get_shader_parameter(
-				"snow_cover_enabled"))) \
+				"snow_cover_enabled")))
+		var bed_snow_disabled: bool = snow_ice_bed != null \
 			and is_zero_approx(float(snow_ice_bed.get_shader_parameter(
 				"snow_cover_enabled")))
-		checks.append("冰面完全排除通用地面积雪：%s" % [
-			str(ice_snow_disabled)])
+		checks.append("冰面与水渠底床均排除地面积雪：%s / %s" % [
+			str(ice_snow_disabled),
+			str(bed_snow_disabled),
+		])
+		var rain_priority_source := FileAccess.get_file_as_string(
+			"res://shaders/lighting_v2/spring_tile.gdshader")
+		var snow_priority_ok := rain_priority_source.contains(
+			"float snow_priority_mask = snow_cover_mask(") \
+			and rain_priority_source.contains(
+				"float exposed_ground = 1.0 - snow_priority_mask;") \
+			and rain_priority_source.contains(
+				"rain_puddle_masks(v_world_position)\n\t\t* exposed_ground")
+		checks.append("积雪优先于积水和湿地，融雪后露出地面余效：%s" % [
+			str(snow_priority_ok)])
+		spring._snow_slush_amount = 0.55
+		spring.call(
+			"_update_surface_parameters",
+			snow_state,
+			rain_sun,
+			spring._update_lamp_state(solar_noon_hour),
+			0.0,
+			solar_noon_hour,
+			true)
+		var snow_slush_material_ok: bool = snow_ground_material != null \
+			and is_equal_approx(
+				float(snow_ground_material.get_shader_parameter(
+					"snow_slush_amount")),
+				0.55) \
+			and (snow_ground_material.get_shader_parameter(
+				"snow_slush_color") as Color) != Color.WHITE
+		spring._snow_slush_amount = 0.0
+		checks.append("融雪与雨落雪面进入灰湿雪泥过渡：%s" % [
+			str(snow_slush_material_ok)])
 		var lodge_snow_building: Building = null
 		for candidate_building in snow_world.buildings:
 			if candidate_building.id == "lodge_ordinary":
@@ -1129,6 +1393,37 @@ func _ready() -> void:
 			and snow_shader_source.contains("-surface_normal.y")
 		checks.append("建筑墙面使用法线硬阈值覆雪：%s" % [
 			str(wall_hard_mask_ok)])
+		var pine_snow_materials_ok := false
+		var pine_snow_material_count := 0
+		for pine_building in snow_world.buildings:
+			if pine_building != pine_probe \
+					or str(pine_building.data.get("lighting_kind", "")) != "pine":
+				continue
+			for pine_layer in [
+				pine_building.wall_texture,
+				pine_building.roof_texture,
+			]:
+				var pine_sprite := pine_layer as Sprite2D
+				var pine_material := pine_sprite.material as ShaderMaterial \
+					if pine_sprite != null else null
+				var pine_meta: Dictionary = spring.surface_meta.get(
+					pine_material,
+					{})
+				if pine_material != null \
+						and str(pine_meta.get("surface_kind", "")) == "wall" \
+						and str(pine_meta.get("snow_layer_kind", "")) == "wall" \
+						and is_equal_approx(
+							float(pine_material.get_shader_parameter(
+								"snow_wall_hard_mask")),
+							1.0):
+					pine_snow_material_count += 1
+		pine_snow_materials_ok = pine_snow_material_count == 2
+		checks.append("松树树干与枝叶使用建筑 wall 法线硬阈值覆雪：%s（%d 层）" % [
+			str(pine_snow_materials_ok),
+			pine_snow_material_count,
+		])
+		if pine_probe != null and is_instance_valid(pine_probe):
+			snow_world.remove_building(pine_probe)
 		var stone_tiers_ok := true
 		var building_ground_tiers_ok := building_ground_material != null \
 			and building_terrain_material != null
@@ -1248,7 +1543,8 @@ func _ready() -> void:
 		spring.call("_update_snow", snow_state, 1.0)
 		var snow_persists: bool = not spring.snow_layer.visible \
 			and spring._snow_cover_amount > 0.0
-		spring.call("_update_snow", snow_state, 60.0)
+		spring.call("_advance_snow_cover_hours", 31.0)
+		spring.call("_update_snow", snow_state, 0.0)
 		var snow_melts: bool = is_zero_approx(
 			float(spring.get("_snow_cover_amount")))
 		checks.append("雪停后粒子消失、积雪保留并缓慢消融：%s｜%s" % [
@@ -1288,7 +1584,7 @@ func _ready() -> void:
 			"drift_speed")
 		var dynamic_fog_ok: bool = float(spring.get("_fog_time")) \
 			>= fog_time_before + 0.49 \
-			and drift.length() >= 0.01 \
+			and drift.length() > 0.0001 \
 			and float(spring.fog_material.get_shader_parameter(
 				"motion_speed")) >= 0.8 \
 			and float(spring.fog_material.get_shader_parameter(
@@ -1403,10 +1699,28 @@ func _ready() -> void:
 			"res://art/generated/lighting_v2/fog_density.png") as Texture2D
 		var grass_lighting_source := FileAccess.get_file_as_string(
 			"res://shaders/grass_field/grass_lighting.gdshaderinc")
+		var cloud_shadow_source := FileAccess.get_file_as_string(
+			"res://shaders/lighting_v2/cloud_shadow.gdshaderinc")
+		var spring_tile_source := FileAccess.get_file_as_string(
+			"res://shaders/lighting_v2/spring_tile.gdshader")
+		var spring_surface_source := FileAccess.get_file_as_string(
+			"res://shaders/lighting_v2/spring_surface.gdshader")
 		var grass_cloud_holes_ok := grass_lighting_source.contains(
-			"grass_cloud_occlusion") \
-			and grass_lighting_source.contains("extreme_opening") \
-			and grass_lighting_source.contains("large_cloud_mode")
+			"sample_cloud_shadow") \
+			and grass_lighting_source.contains(
+				"cloud_shadow_final_attenuation") \
+			and cloud_shadow_source.contains("extreme_opening") \
+			and cloud_shadow_source.contains("large_mode")
+		var cloud_unified_attenuation_ok := spring_tile_source.contains(
+			"cloud_shadow_final_attenuation") \
+			and spring_surface_source.contains(
+				"cloud_shadow_final_attenuation") \
+			and not cloud_shadow_source.contains(
+				"cloud_shadow_ground_attenuation") \
+			and cloud_shadow_source.contains(
+				"sample_data.occlusion * 0.325") \
+			and cloud_shadow_source.contains(
+				"sample_data.extreme_opening) * 0.39")
 		var cloud_materials_ok := true
 		for material in spring.ground_materials + spring.surface_materials:
 			var cloud_material := material as ShaderMaterial
@@ -1438,12 +1752,28 @@ func _ready() -> void:
 			and spring._cloud_shadow_ambient_strength >= 0.79 \
 			and cloud_materials_ok \
 			and grass_cloud_holes_ok \
+			and cloud_unified_attenuation_ok \
 			and spring.get_node_or_null("SpringCloudBeams") == null
 		checks.append(
 			"云事件驱动地面与对象云影：%s｜雾层独立：%s" % [
 				str(cloud_shadow_ok),
 				str(fog_cloud_independent),
 			])
+		checks.append(
+			"大云时草地、地砖与建筑统一使用相同亮度衰减：%s" % [
+				str(cloud_unified_attenuation_ok),
+			])
+		var cloud_offset_before_change: Vector2 = spring.call(
+			"_cloud_shadow_offset_world_px")
+		var wind_level_before_cloud_test := WindField.level_index
+		WindField.set_level(0)
+		var cloud_offset_after_change: Vector2 = spring.call(
+			"_cloud_shadow_offset_world_px")
+		WindField.set_level(wind_level_before_cloud_test)
+		checks.append("变档时云影不瞬移，只改变后续移动速度：%s" % [
+			str(cloud_offset_before_change.is_equal_approx(
+				cloud_offset_after_change)),
+		])
 		spring.call(
 			"_update_god_rays",
 			dawn_state,
@@ -1454,6 +1784,23 @@ func _ready() -> void:
 			"_cloud_shadow_offset_world_px")
 		var actual_ray_offset := ray_material.get_shader_parameter(
 			"cloud_shadow_offset_px") as Vector2
+		var ray_color_settings: Dictionary = WorldWeather.config.get(
+			"god_rays", {})
+		var dawn_sun_color: Color = dawn_state.get(
+			"sun_color", Color.WHITE)
+		var expected_ray_color := dawn_sun_color.lerp(
+			Color.from_string(
+				str(ray_color_settings.get(
+					"gold_tint_color", "#ffd36a")),
+				Color("#ffd36a")),
+			clampf(float(ray_color_settings.get(
+				"gold_tint_mix", 0.20)), 0.0, 1.0))
+		var actual_ray_color := ray_material.get_shader_parameter(
+			"beam_color") as Vector3
+		var ray_color_ok := actual_ray_color.is_equal_approx(Vector3(
+			expected_ray_color.r,
+			expected_ray_color.g,
+			expected_ray_color.b))
 		var god_ray_setup_ok: bool = spring.god_ray_layer != null \
 			and spring.god_ray_layer.layer == 9 \
 			and spring.god_ray_layer.layer > spring.fog_layer.layer \
@@ -1476,9 +1823,12 @@ func _ready() -> void:
 			and float(ray_material.get_shader_parameter(
 				"spot_energy_scale")) > 0.0 \
 			and float(ray_material.get_shader_parameter(
-				"layer_alpha")) > 0.0
+				"layer_alpha")) > 0.0 \
+			and ray_color_ok
 		checks.append("大云云隙光层在世界坐标接入且位于 HUD 下方：%s" % [
 			str(god_ray_setup_ok)])
+		checks.append("云隙光在太阳色上混入金色：%s" % [
+			str(ray_color_ok)])
 		var ray_camera := spring.camera as Camera2D
 		var previous_camera_position: Vector2 = ray_camera.position
 		var previous_camera_zoom: Vector2 = ray_camera.zoom

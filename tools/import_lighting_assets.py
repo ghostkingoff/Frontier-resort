@@ -166,8 +166,8 @@ TREE_ASSETS = {
     "pine": {
         "source_dir": EXTERNAL_ROOT / "松树",
         "aseprite": "tree1.aseprite",
-        "color_png": "tree1.png",
-        "lighting_dir": "tree1_lighting",
+        "color_png": "tree1_lighting_full_updated/wall.png",
+        "lighting_dir": "tree1_lighting_full_updated",
         "proxy": "Tree1_3DShadowProxy.blend",
     },
 }

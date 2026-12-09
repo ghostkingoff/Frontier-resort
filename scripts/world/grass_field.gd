@@ -46,15 +46,15 @@ var _chunk_grid_size := Vector2i.ZERO
 var _season_id := "spring"
 var _season_density_multiplier := 1.0
 var _season_height_scale := 1.0
-var _season_wind_multiplier := 1.0
 var _quad_mesh: QuadMesh
-var _wind_time_seconds := 0.0
 var _active_lanes: Dictionary = {}
 var _async_loading := false
 var _loaded := false
 var _season_rebuild_pending := false
 var _render_chunk_rect := Rect2()
 var _has_render_chunk_rect := false
+var _debug_chunk_build_count := 0
+var _generated_instance_cells: Dictionary = {}
 
 
 func configure(
@@ -175,8 +175,6 @@ func apply_season(season_id: String) -> void:
 	_season_density_multiplier = profile.density_multiplier_for_season(
 		_season_id)
 	_season_height_scale = profile.height_scale_for_season(_season_id)
-	_season_wind_multiplier = profile.wind_multiplier_for_season(
-		_season_id)
 	var palette := profile.palette_for_season(_season_id)
 	if base_material != null:
 		base_material.set_shader_parameter(
@@ -190,14 +188,12 @@ func apply_season(season_id: String) -> void:
 			palette["ground_light"])
 	if blade_material != null:
 		blade_material.set_shader_parameter(
-			"wind_strength_px",
-			profile.wind_amplitude_px * _season_wind_multiplier)
-		blade_material.set_shader_parameter(
 			"grass_blade_dark",
 			palette["blade_dark"])
 		blade_material.set_shader_parameter(
 			"grass_blade_light",
 			palette["blade_light"])
+		_sync_wind_field_state()
 	if season_changed and not _chunks.is_empty():
 		if _async_loading:
 			_season_rebuild_pending = true
@@ -306,7 +302,10 @@ func rebuild_building_occlusion(world: Node) -> void:
 	_building_occlusion_image.fill(Color.BLACK)
 	for building_value in world.get("buildings"):
 		var building := building_value as Building
-		if building == null or building.ground_terrain == null \
+		if building == null:
+			continue
+		_stamp_building_footprint_occlusion(building)
+		if building.ground_terrain == null \
 				or building.ground_terrain.texture == null:
 			continue
 		var texture := building.ground_terrain.texture
@@ -345,7 +344,10 @@ func _rebuild_building_occlusion_async(world: Node) -> void:
 		if not is_inside_tree():
 			return
 		var building := building_value as Building
-		if building == null or building.ground_terrain == null \
+		if building == null:
+			continue
+		_stamp_building_footprint_occlusion(building)
+		if building.ground_terrain == null \
 				or building.ground_terrain.texture == null:
 			continue
 		var texture := building.ground_terrain.texture
@@ -377,6 +379,29 @@ func _rebuild_building_occlusion_async(world: Node) -> void:
 				rows_until_yield = 64
 				await get_tree().process_frame
 	_building_occlusion_texture.update(_building_occlusion_image)
+
+
+func _stamp_building_footprint_occlusion(building: Building) -> void:
+	if building == null or not is_instance_valid(building) \
+			or not building.blocks_grass_footprint_growth():
+		return
+	var world_min := Vector2(building.cell * CELL)
+	var world_max := world_min + Vector2(building.footprint * CELL)
+	var mask_min := Vector2i(
+		floori(world_min.x / float(BUILDING_MASK_PIXEL_PX)),
+		floori(world_min.y / float(BUILDING_MASK_PIXEL_PX)))
+	var mask_max := Vector2i(
+		ceili(world_max.x / float(BUILDING_MASK_PIXEL_PX)),
+		ceili(world_max.y / float(BUILDING_MASK_PIXEL_PX)))
+	mask_min.x = clampi(mask_min.x, 0, BUILDING_MASK_SIZE.x)
+	mask_min.y = clampi(mask_min.y, 0, BUILDING_MASK_SIZE.y)
+	mask_max.x = clampi(mask_max.x, 0, BUILDING_MASK_SIZE.x)
+	mask_max.y = clampi(mask_max.y, 0, BUILDING_MASK_SIZE.y)
+	if mask_max.x <= mask_min.x or mask_max.y <= mask_min.y:
+		return
+	_building_occlusion_image.fill_rect(
+		Rect2i(mask_min, mask_max - mask_min),
+		Color.WHITE)
 
 
 func is_building_terrain_blocked_at(world_position: Vector2) -> bool:
@@ -424,10 +449,14 @@ func set_cell_eligible(cell: Vector2i, eligible: bool) -> void:
 		return
 	_eligibility_image.set_pixel(cell.x, cell.y, next)
 	_eligibility_texture.update(_eligibility_image)
-	var chunk_coord := Vector2i(
-		floori(float(cell.x) / float(_chunk_size_cells)),
-		floori(float(cell.y) / float(_chunk_size_cells)))
-	_build_chunk(chunk_coord)
+	# 不可长草的格子由草叶 Shader 直接裁掉，避免铺一格就重建整块草场。
+	# 如果该格之前确实生成过草叶，恢复时直接复用旧实例；只有从未生成过
+	# 草叶的道路/水面格子，才补生成所在区块。
+	if eligible and not _generated_instance_cells.has(cell):
+		var chunk_coord := Vector2i(
+			floori(float(cell.x) / float(_chunk_size_cells)),
+			floori(float(cell.y) / float(_chunk_size_cells)))
+		_build_chunk(chunk_coord)
 
 
 func set_all_cells_eligible(eligible: bool) -> void:
@@ -467,8 +496,12 @@ func debug_visible_chunk_count() -> int:
 	return total
 
 
+func debug_chunk_build_count() -> int:
+	return _debug_chunk_build_count
+
+
 func wind_time_seconds() -> float:
-	return _wind_time_seconds
+	return WindField.wind_time_seconds()
 
 
 func _build_field_noise() -> void:
@@ -707,22 +740,13 @@ func _create_chunk_root() -> void:
 	blade_material.set_shader_parameter(
 		"atlas_columns",
 		float(ATLAS_FRAME_COUNT))
-	blade_material.set_shader_parameter(
-		"wind_strength_px",
-		profile.wind_amplitude_px)
-	blade_material.set_shader_parameter("wind_speed", profile.wind_speed)
-	blade_material.set_shader_parameter(
-		"wind_wavelength_px",
-		profile.wind_wavelength_px)
-	blade_material.set_shader_parameter(
-		"wind_direction",
-		profile.wind_direction.normalized())
-	blade_material.set_shader_parameter(
-		"grass_wind_time",
-		_wind_time_seconds)
+	_sync_wind_field_state()
 	blade_material.set_shader_parameter(
 		"building_terrain_mask",
 		_building_occlusion_texture)
+	blade_material.set_shader_parameter(
+		"eligibility_mask",
+		_eligibility_texture)
 	blade_material.set_shader_parameter("field_size_px", field_size_px)
 	_chunk_root = Node2D.new()
 	_chunk_root.name = "GrassBladeChunks"
@@ -753,6 +777,7 @@ func _rebuild_all_chunks_async() -> void:
 func _build_chunk(cell_chunk_coord: Vector2i) -> void:
 	if _eligibility_image == null:
 		return
+	_debug_chunk_build_count += 1
 	var candidates_by_lane: Dictionary = {}
 	var start_x := cell_chunk_coord.x * _chunk_size_cells
 	var start_y := cell_chunk_coord.y * _chunk_size_cells
@@ -760,9 +785,13 @@ func _build_chunk(cell_chunk_coord: Vector2i) -> void:
 	var end_y := mini(start_y + _chunk_size_cells, field_size_cells.y)
 	for cell_y in range(start_y, end_y):
 		for cell_x in range(start_x, end_x):
+			_generated_instance_cells.erase(Vector2i(cell_x, cell_y))
+	for cell_y in range(start_y, end_y):
+		for cell_x in range(start_x, end_x):
 			if _eligibility_image.get_pixel(cell_x, cell_y).r < 0.5:
 				continue
 			var cell := Vector2i(cell_x, cell_y)
+			_generated_instance_cells[cell] = true
 			var rng := RandomNumberGenerator.new()
 			rng.seed = _cell_seed(cell)
 			var world_cell_origin := Vector2(cell * CELL)
@@ -832,8 +861,7 @@ func _build_chunk(cell_chunk_coord: Vector2i) -> void:
 					* rng.randf_range(0.86, 1.12)
 				if near_water:
 					width_px *= 0.82
-				var wind_factor := lerpf(0.22, 1.0, plateau) \
-					* _season_wind_multiplier
+				var wind_factor := lerpf(0.22, 1.0, plateau)
 				var variant := posmod(
 					cell.x * 17 + cell.y * 29 + slot * 5 + rng.randi(),
 					ATLAS_FRAME_COUNT)
@@ -1025,7 +1053,7 @@ func _set_base_cell_eligible(cell: Vector2i, eligible: bool) -> void:
 func _process(_delta: float) -> void:
 	if _chunks.is_empty() or not is_inside_tree():
 		return
-	_advance_wind_time(_delta)
+	_sync_wind_field_state()
 	var camera := get_viewport().get_camera_2d()
 	if camera == null:
 		return
@@ -1112,18 +1140,26 @@ func _lane_world_rect(lane_key: Vector2i) -> Rect2:
 
 
 func _advance_wind_time(delta: float) -> void:
-	if _season_wind_multiplier <= 0.001:
+	WindField.advance_time(delta)
+	_sync_wind_field_state()
+
+
+func _sync_wind_field_state() -> void:
+	if blade_material == null or profile == null:
 		return
-	if GameClock.paused or GameClock.phase == GameClock.Phase.SETTLEMENT:
-		return
-	var game_delta := maxf(delta, 0.0) * GameClock.time_scale()
-	if game_delta <= 0.0:
-		return
-	_wind_time_seconds += game_delta
-	if blade_material != null:
-		blade_material.set_shader_parameter(
-			"grass_wind_time",
-			_wind_time_seconds)
+	blade_material.set_shader_parameter(
+		"wind_strength_px",
+		profile.wind_amplitude_px * WindField.effective_multiplier())
+	blade_material.set_shader_parameter("wind_speed", WindField.speed)
+	blade_material.set_shader_parameter(
+		"wind_wavelength_px",
+		WindField.wavelength_px)
+	blade_material.set_shader_parameter(
+		"wind_direction",
+		WindField.direction.normalized())
+	blade_material.set_shader_parameter(
+		"grass_wind_time",
+		WindField.wind_time_seconds())
 
 
 func _camera_world_rect(camera: Camera2D) -> Rect2:

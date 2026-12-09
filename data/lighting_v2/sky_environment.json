@@ -1,0 +1,193 @@
+{
+  "phases": {
+    "blue_hour": {
+      "zenith_color": "#273850",
+      "upper_sky_color": "#536276",
+      "horizon_color": "#8B7673",
+      "lower_haze_color": "#A58C86",
+      "celestial_glow_color": "#D7B79D",
+      "celestial_glow_strength": 0.28,
+      "star_visibility": 0.10,
+      "reflection_strength": 0.62,
+      "reflection_contrast": 0.66,
+      "reflection_blur": 0.35,
+      "wave_distortion": 0.05,
+      "horizon_reflection_boost": 0.12
+    },
+    "sunrise": {
+      "zenith_color": "#273850",
+      "upper_sky_color": "#5A6676",
+      "horizon_color": "#967C75",
+      "lower_haze_color": "#AD9087",
+      "celestial_glow_color": "#DDB393",
+      "celestial_glow_strength": 0.32,
+      "star_visibility": 0.04,
+      "reflection_strength": 0.64,
+      "reflection_contrast": 0.68,
+      "reflection_blur": 0.33,
+      "wave_distortion": 0.05,
+      "horizon_reflection_boost": 0.15
+    },
+    "morning": {
+      "zenith_color": "#4E8FC0",
+      "upper_sky_color": "#77B2D3",
+      "horizon_color": "#B9D8E4",
+      "lower_haze_color": "#D1E1E2",
+      "celestial_glow_color": "#F2E0BD",
+      "celestial_glow_strength": 0.35,
+      "star_visibility": 0.00,
+      "reflection_strength": 0.75,
+      "reflection_contrast": 0.55,
+      "reflection_blur": 0.28,
+      "wave_distortion": 0.08,
+      "horizon_reflection_boost": 0.15
+    },
+    "noon": {
+      "zenith_color": "#3F87C2",
+      "upper_sky_color": "#70ADD8",
+      "horizon_color": "#B8DAEA",
+      "lower_haze_color": "#CDE1E5",
+      "celestial_glow_color": "#F7EFD7",
+      "celestial_glow_strength": 0.45,
+      "star_visibility": 0.00,
+      "reflection_strength": 0.82,
+      "reflection_contrast": 0.45,
+      "reflection_blur": 0.20,
+      "wave_distortion": 0.10,
+      "horizon_reflection_boost": 0.18
+    },
+    "afternoon": {
+      "zenith_color": "#4B83B0",
+      "upper_sky_color": "#79A8C5",
+      "horizon_color": "#B9CAD3",
+      "lower_haze_color": "#C9D2D2",
+      "celestial_glow_color": "#EED5AD",
+      "celestial_glow_strength": 0.42,
+      "star_visibility": 0.00,
+      "reflection_strength": 0.75,
+      "reflection_contrast": 0.52,
+      "reflection_blur": 0.24,
+      "wave_distortion": 0.07,
+      "horizon_reflection_boost": 0.15
+    },
+    "sunset": {
+      "zenith_color": "#35435E",
+      "upper_sky_color": "#77637A",
+      "horizon_color": "#BD8C7D",
+      "lower_haze_color": "#C99E8C",
+      "celestial_glow_color": "#E8B48E",
+      "celestial_glow_strength": 0.48,
+      "star_visibility": 0.05,
+      "reflection_strength": 0.68,
+      "reflection_contrast": 0.72,
+      "reflection_blur": 0.32,
+      "wave_distortion": 0.05,
+      "horizon_reflection_boost": 0.20
+    },
+    "dusk": {
+      "zenith_color": "#182647",
+      "upper_sky_color": "#293A58",
+      "horizon_color": "#5B566F",
+      "lower_haze_color": "#746378",
+      "celestial_glow_color": "#8D7A8C",
+      "celestial_glow_strength": 0.08,
+      "star_visibility": 0.25,
+      "reflection_strength": 0.46,
+      "reflection_contrast": 0.78,
+      "reflection_blur": 0.42,
+      "wave_distortion": 0.04,
+      "horizon_reflection_boost": 0.16
+    },
+    "night_early": {
+      "zenith_color": "#01040C",
+      "upper_sky_color": "#030A18",
+      "horizon_color": "#071427",
+      "lower_haze_color": "#0A1B2D",
+      "celestial_glow_color": "#B8C8DD",
+      "celestial_glow_strength": 0.08,
+      "star_visibility": 0.35,
+      "reflection_strength": 0.48,
+      "reflection_contrast": 0.72,
+      "reflection_blur": 0.42,
+      "wave_distortion": 0.035,
+      "horizon_reflection_boost": 0.14
+    },
+    "night_deep": {
+      "zenith_color": "#000207",
+      "upper_sky_color": "#00040B",
+      "horizon_color": "#020814",
+      "lower_haze_color": "#040D1A",
+      "celestial_glow_color": "#000000",
+      "celestial_glow_strength": 0.00,
+      "star_visibility": 0.85,
+      "reflection_strength": 0.34,
+      "reflection_contrast": 0.82,
+      "reflection_blur": 0.46,
+      "wave_distortion": 0.025,
+      "horizon_reflection_boost": 0.08
+    },
+    "pre_dawn": {
+      "zenith_color": "#030B1C",
+      "upper_sky_color": "#07152D",
+      "horizon_color": "#172C47",
+      "lower_haze_color": "#293A53",
+      "celestial_glow_color": "#917D89",
+      "celestial_glow_strength": 0.05,
+      "star_visibility": 0.25,
+      "reflection_strength": 0.48,
+      "reflection_contrast": 0.76,
+      "reflection_blur": 0.44,
+      "wave_distortion": 0.03,
+      "horizon_reflection_boost": 0.16
+    }
+  },
+  "moon_sky": {
+    "zenith_color": "#020B1A",
+    "upper_sky_color": "#041228",
+    "horizon_color": "#0A2038",
+    "horizon_color_high": "#173854",
+    "lower_haze_color": "#102B43",
+    "lower_haze_color_high": "#294D69",
+    "celestial_glow_color": "#DDE8F6",
+    "glow_factors": [0.00, 0.10, 0.25, 0.60, 1.00, 0.60, 0.25, 0.10],
+    "horizon_boosts": [0.00, 0.03, 0.07, 0.14, 0.22, 0.14, 0.07, 0.03],
+    "reflection_factors": [0.00, 0.08, 0.22, 0.52, 0.85, 0.52, 0.22, 0.08],
+    "star_visibility": [0.85, 0.75, 0.55, 0.28, 0.10, 0.28, 0.55, 0.75]
+  },
+  "weather": {
+    "day": {
+      "cloud_small": {"zenith_color":"#7FA6BE","horizon_color":"#C7D1D1","blend":0.20,"star_factor":1.00,"glow_factor":0.90,"reflection_multiplier":0.96,"contrast_multiplier":0.94,"blur_add":0.03,"wave_multiplier":1.00,"cloud_shape_scale":0.85},
+      "cloud_medium": {"zenith_color":"#718EAA","horizon_color":"#BFC7C5","blend":0.46,"star_factor":1.00,"glow_factor":0.68,"reflection_multiplier":0.90,"contrast_multiplier":0.82,"blur_add":0.08,"wave_multiplier":1.02,"cloud_shape_scale":0.95},
+      "cloud_large": {"zenith_color":"#7B8790","horizon_color":"#AEB7B8","blend":0.72,"star_factor":0.00,"glow_factor":0.30,"reflection_multiplier":0.82,"contrast_multiplier":0.66,"blur_add":0.16,"wave_multiplier":1.04,"cloud_shape_scale":0.75},
+      "fog_thin": {"zenith_color":"#9BA8A8","horizon_color":"#B7BDBB","blend":0.74,"star_factor":0.00,"glow_factor":0.16,"reflection_multiplier":0.56,"contrast_multiplier":0.46,"blur_add":0.22,"wave_multiplier":0.80,"cloud_shape_scale":0.20},
+      "fog_dense": {"zenith_color":"#879394","horizon_color":"#AEB5B3","blend":0.88,"star_factor":0.00,"glow_factor":0.06,"reflection_multiplier":0.30,"contrast_multiplier":0.28,"blur_add":0.34,"wave_multiplier":0.60,"cloud_shape_scale":0.05},
+      "rain_light": {"zenith_color":"#667B89","horizon_color":"#8FA2A8","blend":0.62,"star_factor":0.00,"glow_factor":0.32,"reflection_multiplier":0.74,"contrast_multiplier":0.72,"blur_add":0.10,"wave_multiplier":1.35,"cloud_shape_scale":0.40},
+      "rain_heavy": {"zenith_color":"#495D69","horizon_color":"#718489","blend":0.82,"star_factor":0.00,"glow_factor":0.10,"reflection_multiplier":0.56,"contrast_multiplier":0.52,"blur_add":0.20,"wave_multiplier":1.80,"cloud_shape_scale":0.30},
+      "snow_light": {"zenith_color":"#98AAB8","horizon_color":"#D0D7DB","blend":0.65,"star_factor":0.00,"glow_factor":0.24,"reflection_multiplier":0.76,"contrast_multiplier":0.62,"blur_add":0.14,"wave_multiplier":1.15,"cloud_shape_scale":0.35},
+      "snow_heavy": {"zenith_color":"#BEC8D0","horizon_color":"#E1E5E7","blend":0.86,"star_factor":0.00,"glow_factor":0.06,"reflection_multiplier":0.68,"contrast_multiplier":0.42,"blur_add":0.26,"wave_multiplier":1.30,"cloud_shape_scale":0.18}
+    },
+    "night": {
+      "cloud_small": {"zenith_color":"#0A182A","horizon_color":"#1A2A3D","blend":0.24,"star_factor":0.72,"glow_factor":0.82,"reflection_multiplier":0.96,"contrast_multiplier":0.94,"blur_add":0.03,"wave_multiplier":1.00,"cloud_shape_scale":0.80},
+      "cloud_medium": {"zenith_color":"#0B1524","horizon_color":"#1D2938","blend":0.50,"star_factor":0.30,"glow_factor":0.52,"reflection_multiplier":0.90,"contrast_multiplier":0.82,"blur_add":0.08,"wave_multiplier":1.02,"cloud_shape_scale":0.85},
+      "cloud_large": {"zenith_color":"#0C131F","horizon_color":"#27313C","blend":0.74,"star_factor":0.00,"glow_factor":0.18,"reflection_multiplier":0.82,"contrast_multiplier":0.66,"blur_add":0.16,"wave_multiplier":1.04,"cloud_shape_scale":0.60},
+      "fog_thin": {"zenith_color":"#1B2630","horizon_color":"#3C454B","blend":0.76,"star_factor":0.00,"glow_factor":0.10,"reflection_multiplier":0.56,"contrast_multiplier":0.46,"blur_add":0.22,"wave_multiplier":0.80,"cloud_shape_scale":0.12},
+      "fog_dense": {"zenith_color":"#303B43","horizon_color":"#596164","blend":0.90,"star_factor":0.00,"glow_factor":0.03,"reflection_multiplier":0.30,"contrast_multiplier":0.28,"blur_add":0.34,"wave_multiplier":0.60,"cloud_shape_scale":0.03},
+      "rain_light": {"zenith_color":"#0A1722","horizon_color":"#25343F","blend":0.64,"star_factor":0.00,"glow_factor":0.20,"reflection_multiplier":0.74,"contrast_multiplier":0.72,"blur_add":0.10,"wave_multiplier":1.35,"cloud_shape_scale":0.28},
+      "rain_heavy": {"zenith_color":"#06101A","horizon_color":"#1B2833","blend":0.84,"star_factor":0.00,"glow_factor":0.05,"reflection_multiplier":0.56,"contrast_multiplier":0.52,"blur_add":0.20,"wave_multiplier":1.80,"cloud_shape_scale":0.20},
+      "snow_light": {"zenith_color":"#142333","horizon_color":"#4C5E70","blend":0.70,"star_factor":0.00,"glow_factor":0.16,"reflection_multiplier":0.76,"contrast_multiplier":0.62,"blur_add":0.14,"wave_multiplier":1.15,"cloud_shape_scale":0.25},
+      "snow_heavy": {"zenith_color":"#263747","horizon_color":"#768998","blend":0.90,"star_factor":0.00,"glow_factor":0.04,"reflection_multiplier":0.68,"contrast_multiplier":0.42,"blur_add":0.26,"wave_multiplier":1.30,"cloud_shape_scale":0.12}
+    }
+  },
+  "season_tints": {
+    "spring": {"zenith_tint":"#BDD8CF","horizon_tint":"#D3C9BD","strength":0.04,"water_tint":"#6F9D97"},
+    "summer": {"zenith_tint":"#86C1D2","horizon_tint":"#D0D8D2","strength":0.05,"water_tint":"#568D99"},
+    "autumn": {"zenith_tint":"#C5AE8E","horizon_tint":"#D7B28A","strength":0.05,"water_tint":"#7E8F8A"},
+    "winter": {"zenith_tint":"#B1C3D3","horizon_tint":"#C8D1D8","strength":0.06,"water_tint":"#6F8FA2"}
+  },
+  "water_types": {
+    "flowing_channel": {"strength_scale":0.78,"blur_scale":1.15,"contrast_scale":0.90,"wave_scale":1.35,"tint":"#546F77"},
+    "deep_puddle": {"strength_scale":1.05,"blur_scale":0.90,"contrast_scale":0.98,"wave_scale":0.80,"tint":"#4E6B73"},
+    "shallow_puddle": {"strength_scale":0.65,"blur_scale":1.20,"contrast_scale":0.88,"wave_scale":1.00,"tint":"#6F8588"},
+    "snowmelt_wet": {"strength_scale":0.42,"blur_scale":1.50,"contrast_scale":0.72,"wave_scale":0.70,"tint":"#859BA5"}
+  }
+}

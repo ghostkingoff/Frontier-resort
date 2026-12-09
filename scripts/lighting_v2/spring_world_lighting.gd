@@ -18,6 +18,10 @@ const GOD_RAYS_SHADER := preload(
 	"res://shaders/lighting_v2/god_rays.gdshader")
 const SEASON_LIGHT_PROFILE_SCRIPT := preload(
 	"res://scripts/lighting_v2/season_light_profile.gd")
+const MOON_CYCLE_SCRIPT := preload(
+	"res://scripts/lighting_v2/moon_cycle.gd")
+const SKY_ENVIRONMENT_SCRIPT := preload(
+	"res://scripts/lighting_v2/sky_environment.gd")
 const LAMP_HEAD_GLOW_SHADER := preload(
 	"res://shaders/lighting_v2/lamp_head_glow.gdshader")
 const LAMP_GROUND_OVERLAY_SHADER := preload(
@@ -41,10 +45,10 @@ const BUILDABLE_WATER_SURFACE_ALPHA := 1.0
 const BUILDABLE_WATER_SURFACE_MAX_ALPHA := 0.8
 const BUILDABLE_WATER_REFLECTION_DISTORTION := 0.022
 const BUILDABLE_WATER_WAVE_STRENGTH := 0.13
-const BUILDABLE_WATER_HIGHLIGHT_FADE_STRENGTH := 0.18
+const BUILDABLE_WATER_HIGHLIGHT_FADE_STRENGTH := 0.48
 const BUILDABLE_WATER_HIGHLIGHT_RADIUS_PX := 320.0
 const BUILDABLE_WATER_HIGHLIGHT_FINE_RADIUS_PX := 145.0
-const BUILDABLE_WATER_REFLECTION_RADIUS_PX := 640.0
+const BUILDABLE_WATER_REFLECTION_RADIUS_PX := 320.0
 const BUILDABLE_WATER_HIGHLIGHT_FRAME_GRID := Vector2(4.0, 4.0)
 const BUILDABLE_WATER_HIGHLIGHT_MORPH_RATE := 10.0
 const SNOW_COVER_TEXTURE := preload(
@@ -85,7 +89,14 @@ const ACTOR_SHADOW_AMBIENT_NIGHT_THRESHOLD := 0.02
 const ACTOR_SHADOW_AMBIENT_DAY_THRESHOLD := 0.34
 const ACTOR_SHADOW_BOUNCE_AMBIENT_WEIGHT := 0.15
 const SURFACE_PARAMETER_UPDATE_HZ := 30.0
+const SURFACE_PARAMETER_MIN_HZ := 8.0
+const SURFACE_PARAMETER_FULL_ZOOM := 1.0
+const SURFACE_PARAMETER_LOWEST_ZOOM := 0.7
+const SHADOW_REFRESH_MAX_HZ := 60.0
+const SHADOW_REFRESH_MIN_HZ := 8.0
 const SURFACE_MATERIAL_UPDATE_BUDGET := 160
+const RAIN_VIEWPORT_IDLE_HZ := 30.0
+const RAIN_VIEWPORT_ACTIVE_HZ := 60.0
 const PLAYER_SHADOW_PROXY_PATH := \
 	"res://art/characters/player/star2a/shadow_proxy.glb"
 const PLAYER_SHADOW_HEIGHT_PX := 44.0
@@ -146,9 +157,10 @@ var rain_reflection_proxy_root: Node2D
 var rain_reflection_entries: Dictionary = {}
 var rain_reflection_owner_proxies: Dictionary = {}
 var _rain_reflection_refresh_elapsed := 0.0
-var rain_ripple_viewport: SubViewport
-var rain_ripple_particles: CPUParticles2D
-var rain_ripple_texture: ImageTexture
+var _rain_viewport_refresh_elapsed := 0.0
+var _rain_camera_origin := Vector2.ZERO
+var _rain_camera_zoom := Vector2.ONE
+var _rain_camera_valid := false
 var snow_layer: CanvasLayer
 var snow_particles: GPUParticles2D
 var snow_process_material: ParticleProcessMaterial
@@ -175,6 +187,15 @@ var window_texture: ImageTexture
 var actor_shadow_texture: ImageTexture
 var analytic_actor_lamp_shadows: Dictionary = {}
 var season_light_profile
+var moon_cycle
+var sky_environment
+var _current_sky_state: Dictionary = {}
+var _moon_visibility := 0.0
+var _moon_weather_blocker := ""
+var _moon_last_phase_id := ""
+var _moon_sample_day := -1
+var _moon_sample_hour := -INF
+var moon_phase_override_index := -1
 var lighting_tuning: Dictionary = {}
 var last_shadow_key := ""
 var last_player_foot := Vector2(-INF, -INF)
@@ -188,6 +209,7 @@ var _fog_time := 0.0
 var _rain_time := 0.0
 var _water_time := 0.0
 var _rain_visual_strength := 0.0
+var _rain_wetness := 0.0
 var _rain_puddle_strength := 0.0
 var _rain_puddle_was_raining := false
 var _rain_puddle_linger_remaining_hours := 0.0
@@ -202,6 +224,9 @@ var _rain_puddle_layout_day := -1
 var _rain_puddle_layout_offset := Vector2.ZERO
 var _snow_visual_strength := 0.0
 var _snow_cover_amount := 0.0
+var _snow_slush_amount := 0.0
+var _winter_snow_residual := false
+var _snow_season_id := "spring"
 var _snow_size_id := ""
 var _snow_fall_profile: Dictionary = {}
 var _snow_ground_profile: Dictionary = {}
@@ -218,6 +243,7 @@ var _cloud_shadow_time := 0.0
 var _cloud_shadow_layout_day := -1
 var _cloud_shadow_layout_offset := Vector2.ZERO
 var _cloud_shadow_drift_direction := Vector2.RIGHT
+var _cloud_shadow_drift_offset_px := Vector2.ZERO
 var _god_ray_visibility := 0.0
 var _god_ray_effective_energy := 0.0
 var cloud_shadow_tuning: Dictionary = {}
@@ -233,6 +259,7 @@ var _lighting_profile_totals: Dictionary = {}
 var _shader_parameter_cache: Dictionary = {}
 var _local_light_array_cache: Dictionary = {}
 var _surface_parameter_elapsed := 999.0
+var _shadow_refresh_elapsed := 0.0
 var _force_surface_material_update := false
 var _profile_ground_material_updates := 0
 var _profile_surface_material_updates := 0
@@ -253,6 +280,8 @@ func _ready() -> void:
 		return
 	config = _read_json(CONFIG_PATH)
 	season_light_profile = SEASON_LIGHT_PROFILE_SCRIPT.new()
+	moon_cycle = MOON_CYCLE_SCRIPT.new()
+	sky_environment = SKY_ENVIRONMENT_SCRIPT.new()
 	_reset_lighting_tuning()
 	_reset_cloud_shadow_tuning()
 	_make_neutral_textures()
@@ -282,6 +311,8 @@ func _ready() -> void:
 			_on_building_proxy_geometry_changed)
 	world.buildings_batch_started.connect(_on_buildings_batch_started)
 	world.buildings_batch_finished.connect(_on_buildings_batch_finished)
+	if not GameClock.time_skipped.is_connected(_on_game_time_skipped):
+		GameClock.time_skipped.connect(_on_game_time_skipped)
 	_refresh_street_lamps()
 	_rebuild_proxies()
 	set_process(true)
@@ -308,9 +339,15 @@ func _process(delta: float) -> void:
 		profile_timings,
 		"grass_shadow_seed",
 		profile_mark)
-	var state := _snow_adjusted_light_state(
+	var base_state := _snow_adjusted_light_state(
 		_rain_adjusted_light_state(_sample_light_state(hour)))
-	var sun_screen := _sun_to_screen_direction(hour)
+	var state := _moon_adjusted_light_state(
+		base_state,
+		hour,
+		delta)
+	var sun_screen: Vector3 = state.get(
+		"direct_screen_direction",
+		_sun_to_screen_direction(hour))
 	var sun_3d := Vector3(
 		sun_screen.x,
 		sun_screen.z,
@@ -320,8 +357,9 @@ func _process(delta: float) -> void:
 		profile_timings,
 		"cloud_shadow",
 		profile_mark)
+	_update_current_sky_state(state, hour)
 	rig.set_sun_shadow_softness(lerpf(
-		float(state.get("shadow_softness", 0.5)),
+		float(state.get("direct_shadow_softness", 0.5)),
 		1.0,
 		_rain_visual_strength * 0.35))
 	var lamp_state := _update_lamp_state(
@@ -391,9 +429,15 @@ func _process(delta: float) -> void:
 		sun_screen,
 		lamp_state,
 		player_shadow_foot) + "|" + actor_signature
+	_shadow_refresh_elapsed += maxf(delta, 0.0)
 	if shadow_key != last_shadow_key:
-		rig.refresh_shadow_maps()
-		last_shadow_key = shadow_key
+		var shadow_hz := _shadow_refresh_hz_for_zoom()
+		if last_shadow_key == "" \
+				or _shadow_refresh_elapsed >= 1.0 / maxf(shadow_hz, 1.0):
+			rig.refresh_shadow_maps(
+				camera == null or camera.zoom.y >= SURFACE_PARAMETER_FULL_ZOOM)
+			last_shadow_key = shadow_key
+			_shadow_refresh_elapsed = 0.0
 	profile_mark = _profile_record(
 		profile_timings,
 		"refresh_shadows",
@@ -603,12 +647,12 @@ func _setup_ground_materials() -> void:
 		0.1,
 		0.4)
 	var water_bed := _make_tile_material(
-		"res://art/characters/ground/tiles/stone_normal.png",
-		"res://art/characters/ground/tiles/stone_specular.png",
-		"res://art/characters/ground/tiles/stone_occlusion.png",
-		0.72,
-		0.66,
-		0.24)
+		"res://art/characters/ground/grass_trimmed/normal.png",
+		"res://art/characters/ground/grass_trimmed/specular.png",
+		"res://art/characters/ground/grass_trimmed/occlusion.png",
+		1.10,
+		0.28,
+		0.84)
 	var water_surface := _make_tile_material_from_textures(
 		neutral_normal,
 		neutral_specular,
@@ -988,7 +1032,6 @@ func _create_rain_layer() -> void:
 	rain_layer.add_child(rain_rect)
 	_create_rain_particle_emitter()
 	_create_rain_reflection_viewport()
-	_create_rain_ripple_viewport()
 
 
 func _create_snow_layer() -> void:
@@ -1231,7 +1274,7 @@ func _create_rain_reflection_viewport() -> void:
 	rain_reflection_viewport = SubViewport.new()
 	rain_reflection_viewport.name = "RainReflectionViewport"
 	rain_reflection_viewport.size = Vector2i(960, 540)
-	rain_reflection_viewport.transparent_bg = false
+	rain_reflection_viewport.transparent_bg = true
 	rain_reflection_viewport.disable_3d = true
 	rain_reflection_viewport.gui_disable_input = true
 	rain_reflection_viewport.render_target_clear_mode = \
@@ -1258,60 +1301,8 @@ func _create_rain_reflection_viewport() -> void:
 	rain_reflection_sky_material = ShaderMaterial.new()
 	rain_reflection_sky_material.shader = RAIN_SKY_REFLECTION_SHADER
 	rain_reflection_sky_rect.material = rain_reflection_sky_material
+	rain_reflection_sky_rect.visible = false
 	sky_layer.add_child(rain_reflection_sky_rect)
-
-
-func _create_rain_ripple_viewport() -> void:
-	rain_ripple_viewport = SubViewport.new()
-	rain_ripple_viewport.name = "RainRippleViewport"
-	rain_ripple_viewport.size = Vector2i(512, 288)
-	rain_ripple_viewport.transparent_bg = true
-	rain_ripple_viewport.disable_3d = true
-	rain_ripple_viewport.gui_disable_input = true
-	rain_ripple_viewport.render_target_clear_mode = \
-		SubViewport.CLEAR_MODE_ALWAYS
-	rain_ripple_viewport.render_target_update_mode = \
-		SubViewport.UPDATE_DISABLED
-	add_child(rain_ripple_viewport)
-
-	rain_ripple_texture = _make_rain_ring_texture()
-	rain_ripple_particles = CPUParticles2D.new()
-	rain_ripple_particles.name = "RippleParticles"
-	rain_ripple_particles.position = Vector2(256.0, 144.0)
-	rain_ripple_particles.texture = rain_ripple_texture
-	rain_ripple_particles.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	rain_ripple_particles.amount = maxi(
-		int(WorldWeather.config.get(
-			"rain_ripple_particle_amount",
-			58)),
-		12)
-	rain_ripple_particles.lifetime = 1.35
-	rain_ripple_particles.preprocess = 2.0
-	rain_ripple_particles.randomness = 0.62
-	rain_ripple_particles.local_coords = false
-	rain_ripple_particles.emission_shape = \
-		CPUParticles2D.EMISSION_SHAPE_RECTANGLE
-	rain_ripple_particles.emission_rect_extents = Vector2(256.0, 144.0)
-	rain_ripple_particles.direction = Vector2.ZERO
-	rain_ripple_particles.spread = 0.0
-	rain_ripple_particles.gravity = Vector2.ZERO
-	rain_ripple_particles.initial_velocity_min = 0.0
-	rain_ripple_particles.initial_velocity_max = 0.0
-	rain_ripple_particles.angular_velocity_min = 0.0
-	rain_ripple_particles.angular_velocity_max = 0.0
-	rain_ripple_particles.scale_amount_min = 0.07
-	rain_ripple_particles.scale_amount_max = 0.18
-	var scale_curve := Curve.new()
-	scale_curve.add_point(Vector2(0.0, 0.16))
-	scale_curve.add_point(Vector2(1.0, 1.0))
-	rain_ripple_particles.scale_curve_x = scale_curve
-	rain_ripple_particles.scale_curve_y = scale_curve
-	var color_ramp := Gradient.new()
-	color_ramp.set_color(0, Color(1.0, 1.0, 1.0, 0.82))
-	color_ramp.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
-	rain_ripple_particles.color_ramp = color_ramp
-	rain_ripple_particles.emitting = false
-	rain_ripple_viewport.add_child(rain_ripple_particles)
 
 
 func _make_rain_drop_texture() -> ImageTexture:
@@ -1328,23 +1319,6 @@ func _make_rain_drop_texture() -> ImageTexture:
 				clampi(3 + offset + x - half_width, 0, 6),
 				y,
 				Color(0.78, 0.88, 0.91, alpha))
-	return ImageTexture.create_from_image(image)
-
-
-func _make_rain_ring_texture() -> ImageTexture:
-	var size := 64
-	var image := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	image.fill(Color(0.0, 0.0, 0.0, 0.0))
-	var center := Vector2(float(size - 1) * 0.5, float(size - 1) * 0.5)
-	for y in range(size):
-		for x in range(size):
-			var delta := Vector2(float(x), float(y)) - center
-			delta.y /= 0.48
-			var distance := delta.length() / (float(size) * 0.34)
-			var ring_delta := (distance - 0.58) / 0.072
-			var alpha := exp(-ring_delta * ring_delta) * 0.88
-			if alpha > 0.001:
-				image.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha))
 	return ImageTexture.create_from_image(image)
 
 
@@ -1644,6 +1618,8 @@ func _setup_pines() -> void:
 		sprite.material = pine_material
 		surface_meta[pine_material] = {
 			"render_canvas": sprite,
+			"surface_kind": "wall",
+			"snow_layer_kind": "wall",
 			"snow_surface_scale": 1.0,
 			"snow_surface_top_gate_strength": 1.0,
 			"snow_surface_local_uv_mix": 1.0,
@@ -1821,8 +1797,8 @@ func _setup_building(building: Building) -> void:
 				"render_canvas": building.wall_texture,
 				"is_building_surface": true,
 				"is_wall": false,
-				"surface_kind": "tree",
-				"snow_layer_kind": "tree",
+				"surface_kind": "wall",
+				"snow_layer_kind": "wall",
 				"snow_surface_scale": 1.0,
 				"snow_surface_top_gate_strength": 1.0,
 				"snow_surface_local_uv_mix": 1.0,
@@ -1836,6 +1812,13 @@ func _setup_building(building: Building) -> void:
 			layers,
 			"roof",
 			false)
+		if str(building.data.get("lighting_kind", "")) == "pine":
+			var roof_meta: Dictionary = surface_meta.get(
+				roof_material,
+				{})
+			roof_meta["surface_kind"] = "wall"
+			roof_meta["snow_layer_kind"] = "wall"
+			surface_meta[roof_material] = roof_meta
 		building.roof_texture.material = roof_material
 		materials.append(roof_material)
 	if building.ground_face != null and building.ground_face.texture != null:
@@ -1885,19 +1868,29 @@ func _setup_building(building: Building) -> void:
 func _make_building_ground_face_material(
 		building: Building,
 		layers: Dictionary) -> ShaderMaterial:
-	var normal_path := str(layers.get("ground_normal", ""))
-	var specular_path := str(layers.get("ground_specular", ""))
-	var occlusion_path := str(layers.get("ground_occlusion", ""))
-	var material := _make_tile_material_from_textures(
-		load(normal_path) if normal_path != "" \
-			and ResourceLoader.exists(normal_path) else neutral_normal,
-		load(specular_path) if specular_path != "" \
-			and ResourceLoader.exists(specular_path) else neutral_specular,
-		load(occlusion_path) if occlusion_path != "" \
-			and ResourceLoader.exists(occlusion_path) else neutral_occlusion,
-		BUILDING_NORMAL_STRENGTH,
-		0.28,
-		0.84)
+	var material: ShaderMaterial
+	if building.ground_face.has_meta("building_footprint_fill"):
+		material = _make_tile_material_from_textures(
+			neutral_normal,
+			neutral_specular,
+			neutral_occlusion,
+			0.0,
+			0.12,
+			0.76)
+	else:
+		var normal_path := str(layers.get("ground_normal", ""))
+		var specular_path := str(layers.get("ground_specular", ""))
+		var occlusion_path := str(layers.get("ground_occlusion", ""))
+		material = _make_tile_material_from_textures(
+			load(normal_path) if normal_path != "" \
+				and ResourceLoader.exists(normal_path) else neutral_normal,
+			load(specular_path) if specular_path != "" \
+				and ResourceLoader.exists(specular_path) else neutral_specular,
+			load(occlusion_path) if occlusion_path != "" \
+				and ResourceLoader.exists(occlusion_path) else neutral_occlusion,
+			BUILDING_NORMAL_STRENGTH,
+			0.28,
+			0.84)
 	surface_meta[material] = {
 		"building": building,
 		"render_canvas": building.ground_face,
@@ -2041,7 +2034,60 @@ func _make_building_surface_material(
 		"snow_surface_uv_size_px": 1024.0 if prefix == "roof" else (
 			512.0 if is_wall else 0.0),
 	}
+	if prefix == "roof" \
+			and str(building.data.get("lighting_kind", "")) == "pine":
+		_configure_foliage_wind_material(material, building, layers)
+		surface_meta[material]["foliage_wind"] = true
+		surface_meta[material]["foliage_wind_base_strength_px"] = float(
+			material.get_meta("foliage_wind_base_strength_px", 4.4))
 	return material
+
+
+func _configure_foliage_wind_material(
+		material: ShaderMaterial,
+		building: Building,
+		layers: Dictionary) -> void:
+	if material == null or building == null:
+		return
+	var pivot_array: Array = layers.get(
+		"foliage_wind_pivot_uv", [0.5, 0.64453125])
+	var texture_size: Array = layers.get("canvas", [64, 256])
+	var base_strength := float(layers.get(
+		"foliage_wind_strength_px",
+		4.4))
+	material.set_meta(
+		"foliage_wind_base_strength_px",
+		base_strength)
+	material.set_shader_parameter("foliage_wind_enabled", true)
+	material.set_shader_parameter(
+		"foliage_wind_direction",
+		WindField.direction.normalized())
+	material.set_shader_parameter("foliage_wind_speed", WindField.speed)
+	material.set_shader_parameter(
+		"foliage_wind_gust_speed",
+		WindField.gust_speed)
+	material.set_shader_parameter(
+		"foliage_wind_wavelength_px",
+		WindField.wavelength_px)
+	material.set_shader_parameter(
+		"foliage_wind_strength_px",
+		base_strength * WindField.effective_multiplier())
+	material.set_shader_parameter(
+		"foliage_wind_stiffness",
+		float(layers.get("foliage_wind_stiffness", 1.7)))
+	material.set_shader_parameter(
+		"foliage_wind_pivot_uv",
+		Vector2(
+			float(pivot_array[0]) if pivot_array.size() > 0 else 0.5,
+			float(pivot_array[1]) if pivot_array.size() > 1 else 0.64453125))
+	material.set_shader_parameter(
+		"foliage_wind_texture_size_px",
+		Vector2(
+			float(texture_size[0]) if texture_size.size() > 0 else 64.0,
+			float(texture_size[1]) if texture_size.size() > 1 else 256.0))
+	material.set_shader_parameter(
+		"foliage_wind_time",
+		WindField.wind_time_seconds())
 
 
 func _make_surface_material(
@@ -2531,6 +2577,7 @@ func lighting_tuning_snapshot() -> Dictionary:
 		"game_day": GameState.day,
 		"game_time": GameClock.time_text(),
 		"player_surface_disables": player_surface_disables_snapshot(),
+		"moon": moon_visual_state_snapshot(),
 		"settings": tuning,
 		"derived": {
 			"window_ground_energy": lamp_local_energy * float(
@@ -3348,7 +3395,8 @@ func _update_surface_parameters(
 		hour: float,
 		force: bool = false) -> void:
 	_surface_parameter_elapsed += maxf(delta, 0.0)
-	var update_interval := 1.0 / maxf(SURFACE_PARAMETER_UPDATE_HZ, 1.0)
+	var update_hz := _surface_update_hz_for_zoom()
+	var update_interval := 1.0 / maxf(update_hz, 1.0)
 	if not force and _surface_parameter_elapsed < update_interval:
 		return
 	var accumulated_delta := _surface_parameter_elapsed
@@ -3417,6 +3465,40 @@ func _update_surface_parameters(
 	_force_surface_material_update = false
 
 
+func _surface_update_hz_for_zoom() -> float:
+	if camera == null:
+		return SURFACE_PARAMETER_UPDATE_HZ
+	var zoom_t := clampf(
+		(SURFACE_PARAMETER_FULL_ZOOM - camera.zoom.y)
+			/ maxf(
+				SURFACE_PARAMETER_FULL_ZOOM
+					- SURFACE_PARAMETER_LOWEST_ZOOM,
+				0.001),
+		0.0,
+		1.0)
+	return lerpf(
+		SURFACE_PARAMETER_UPDATE_HZ,
+		SURFACE_PARAMETER_MIN_HZ,
+		zoom_t)
+
+
+func _shadow_refresh_hz_for_zoom() -> float:
+	if camera == null:
+		return SHADOW_REFRESH_MAX_HZ
+	var zoom_t := clampf(
+		(SURFACE_PARAMETER_FULL_ZOOM - camera.zoom.y)
+			/ maxf(
+				SURFACE_PARAMETER_FULL_ZOOM
+					- SURFACE_PARAMETER_LOWEST_ZOOM,
+				0.001),
+		0.0,
+		1.0)
+	return lerpf(
+		SHADOW_REFRESH_MAX_HZ,
+		SHADOW_REFRESH_MIN_HZ,
+		zoom_t)
+
+
 func _update_surface_material_parameters(
 		material: ShaderMaterial,
 		state: Dictionary,
@@ -3449,6 +3531,34 @@ func _update_surface_material_parameters(
 		"viewport_size_px",
 		viewport_size)
 	_update_wall_shadow_parameters(material)
+	if bool(material_meta.get("foliage_wind", false)):
+		var wind_base_strength := float(material_meta.get(
+			"foliage_wind_base_strength_px",
+			4.4))
+		_set_cached_shader_parameter(
+			material,
+			"foliage_wind_strength_px",
+			wind_base_strength * WindField.effective_multiplier())
+		_set_cached_shader_parameter(
+			material,
+			"foliage_wind_direction",
+			WindField.direction.normalized())
+		_set_cached_shader_parameter(
+			material,
+			"foliage_wind_speed",
+			WindField.speed)
+		_set_cached_shader_parameter(
+			material,
+			"foliage_wind_gust_speed",
+			WindField.gust_speed)
+		_set_cached_shader_parameter(
+			material,
+			"foliage_wind_wavelength_px",
+			WindField.wavelength_px)
+		_set_cached_shader_parameter(
+			material,
+			"foliage_wind_time",
+			WindField.wind_time_seconds())
 
 
 func _should_update_surface_material(material: ShaderMaterial) -> bool:
@@ -3611,6 +3721,497 @@ func _building_shadow_world_rect(building: Building) -> Vector4:
 	return Vector4(minimum.x, minimum.y, maximum.x, maximum.y)
 
 
+func _moon_adjusted_light_state(
+		source: Dictionary,
+		at_hour: float,
+		delta: float) -> Dictionary:
+	var state := source.duplicate()
+	var sun_energy := float(source.get("sun_energy", 0.0))
+	var sun_screen := _sun_to_screen_direction(at_hour)
+	var season_profile: Dictionary = season_light_profile.current_profile() \
+		if season_light_profile != null else {}
+	var solar_noon := float(season_profile.get("solar_noon_hour", 12.0))
+	var moon_state: Dictionary = moon_cycle.sample(
+		GameState.day,
+		at_hour,
+		solar_noon,
+		_snow_cover_amount > 0.02,
+		moon_phase_override_index) if moon_cycle != null else {}
+	var blocker := _active_moon_weather_blocker()
+	_moon_weather_blocker = blocker
+	var cloud_light_factor := _moon_cloud_light_factor()
+	var hard_blocker := blocker in ["rain", "snow", "fog"]
+	var moon_above_horizon := bool(moon_state.get(
+		"night_moon_available",
+		false))
+	var sun_is_off := sun_energy <= 0.0001
+	var target_visibility := 1.0 \
+		if sun_is_off and moon_above_horizon and not hard_blocker \
+		else 0.0
+	var hour_jump := _moon_sample_day != GameState.day \
+		or not is_finite(_moon_sample_hour) \
+		or absf(fposmod(
+			at_hour - _moon_sample_hour + 12.0,
+			24.0) - 12.0) > 0.5
+	_moon_sample_day = GameState.day
+	_moon_sample_hour = at_hour
+	if not moon_above_horizon or not sun_is_off:
+		# Sunrise/sunset and the geometric horizon already provide their own
+		# continuous fade. Resetting here prevents stale moonlight from
+		# appearing after a time skip or a whole daytime interval.
+		_moon_visibility = 0.0
+	else:
+		var transition_hours := 0.875 if target_visibility > 0.5 \
+			else _moon_fade_out_hours(blocker)
+		if hour_jump:
+			_moon_visibility = target_visibility
+		else:
+			_moon_visibility = move_toward(
+				_moon_visibility,
+				target_visibility,
+				_game_hours_delta(delta)
+					/ maxf(transition_hours, 0.001))
+	_moon_visibility = clampf(_moon_visibility, 0.0, 1.0)
+	var phase_id := str(moon_state.get("moon_phase_id", ""))
+	if phase_id != "":
+		_moon_last_phase_id = phase_id
+	state["night_moon_enabled"] = sun_is_off \
+		and moon_above_horizon \
+		and not hard_blocker \
+		and _moon_visibility > 0.0001
+	state["moon_visibility"] = _moon_visibility * cloud_light_factor
+	state["moon_weather_blocker"] = blocker
+	state["moon_cloud_light_factor"] = cloud_light_factor
+	for key in [
+		"moon_phase_id",
+		"moon_phase",
+		"moon_phase_name",
+		"moon_phase_index",
+		"moon_phase_progress",
+		"moon_illumination",
+		"moon_base_energy",
+		"moon_altitude_deg",
+		"moon_color",
+		"moon_color_low",
+		"moon_color_high",
+		"moonrise_hour",
+		"moonset_hour",
+		"visible_start_hour",
+		"visible_end_hour",
+		"moon_transit_hour",
+		"moon_direction",
+	]:
+		if moon_state.has(key):
+			state[key] = moon_state[key]
+	var moon_effective_energy := float(moon_state.get("moon_energy", 0.0)) \
+		* _moon_visibility * cloud_light_factor
+	state["moon_energy"] = moon_effective_energy
+	state["wind_speed_mps"] = WindField.speed
+	state["effective_wind_force"] = WindField.effective_force()
+
+	var moon_mix := _moon_visibility * cloud_light_factor \
+		if sun_is_off and moon_above_horizon else 0.0
+	state["direct_color"] = source.get("sun_color", Color.BLACK)
+	state["direct_energy"] = sun_energy
+	state["direct_shadow_alpha"] = float(source.get("shadow_alpha", 0.0))
+	state["direct_shadow_softness"] = float(source.get(
+		"shadow_softness",
+		0.5))
+	state["direct_screen_direction"] = sun_screen
+	state["direct_kind"] = "sun"
+	if moon_mix <= 0.0001 or moon_state.is_empty():
+		return state
+
+	var moon_sky_color: Color = moon_state.get("sky_color", Color.BLACK)
+	var moon_bounce_color: Color = moon_state.get(
+		"bounce_color",
+		Color("#243549"))
+	var moon_color: Color = moon_state.get("moon_color", Color.BLACK)
+	state["sky_color"] = (source.get(
+		"sky_color",
+		Color.BLACK) as Color).lerp(moon_sky_color, moon_mix)
+	state["sky_energy"] = lerpf(
+		float(source.get("sky_energy", 0.0)),
+		float(moon_state.get("sky_energy", 0.0)),
+		moon_mix)
+	state["exposure"] = lerpf(
+		float(source.get("exposure", 1.0)),
+		float(moon_state.get("exposure", 0.08)),
+		moon_mix)
+	state["bounce_color"] = (source.get(
+		"bounce_color",
+		Color("#243549")) as Color).lerp(
+			moon_bounce_color,
+			moon_mix)
+	state["bounce_energy"] = lerpf(
+		float(source.get("bounce_energy", 0.002)),
+		float(moon_state.get("bounce_energy", 0.01)),
+		moon_mix)
+	state["direct_color"] = moon_color
+	state["direct_energy"] = moon_effective_energy
+	state["direct_shadow_alpha"] = float(moon_state.get(
+		"shadow_alpha",
+		0.0)) * _moon_visibility * cloud_light_factor
+	state["direct_shadow_softness"] = lerpf(
+		float(source.get("shadow_softness", 1.0)),
+		float(moon_state.get("shadow_softness", 1.0)),
+		moon_mix)
+	state["direct_screen_direction"] = moon_state.get(
+		"moon_direction",
+		sun_screen)
+	state["direct_kind"] = "moon"
+	return state
+
+
+func _active_moon_weather_blocker() -> String:
+	for type_id in ["rain", "snow", "fog", "cloud"]:
+		if not WorldWeather.get_active_weather_event(type_id).is_empty():
+			return type_id
+	return ""
+
+
+func _moon_cloud_light_factor() -> float:
+	var event := WorldWeather.get_active_weather_event("cloud")
+	if event.is_empty():
+		return 1.0
+	var visual_strength := clampf(
+		WorldWeather.weather_event_visual_strength("cloud"),
+		0.0,
+		1.0)
+	var minimum_factor := 0.30
+	match str(event.get("size", "medium")):
+		"small":
+			minimum_factor = 0.82
+		"medium":
+			minimum_factor = 0.58
+		_:
+			minimum_factor = 0.30
+	return lerpf(1.0, minimum_factor, visual_strength)
+
+
+func _moon_fade_out_hours(blocker: String) -> float:
+	match blocker:
+		"rain", "snow":
+			return 0.5
+		"fog":
+			return 0.625
+		"cloud":
+			return 0.875
+		_:
+			return 0.875
+
+
+func set_moon_phase_override(phase_index: int) -> void:
+	moon_phase_override_index = clampi(
+		phase_index,
+		-1,
+		maxi((moon_cycle.phases.size() if moon_cycle != null else 1) - 1, -1))
+	_moon_sample_day = -1
+	_moon_sample_hour = -INF
+	_moon_visibility = 0.0
+	last_shadow_key = ""
+
+
+func current_moon_phase_index() -> int:
+	if moon_phase_override_index >= 0:
+		return moon_phase_override_index
+	if moon_cycle == null:
+		return 0
+	return int(moon_cycle.phase_for_day(GameState.day).get(
+		"phase_index",
+		0))
+
+
+func moon_preview_hour_for_phase_index(phase_index: int) -> float:
+	if moon_cycle == null or season_light_profile == null:
+		return 1.0
+	var profile: Dictionary = season_light_profile.current_profile()
+	if profile.is_empty():
+		return 1.0
+	var solar_noon := float(profile.get("solar_noon_hour", 12.0))
+	var schedule: Dictionary = moon_cycle.schedule_for_phase_index(
+		phase_index,
+		solar_noon)
+	if schedule.is_empty():
+		return 1.0
+	var rise := float(schedule.get("moonrise_hour", 0.0))
+	var set := float(schedule.get("moonset_hour", 0.0))
+	var up_duration := fposmod(set - rise + 24.0, 24.0)
+	if up_duration <= 0.001:
+		return 0.0
+	var night_start := float(profile.get("sunset_hour", 18.0)) + 0.5
+	var night_end := float(profile.get("sunrise_hour", 6.0)) + 23.5
+	var best_start := INF
+	var best_end := -INF
+	var best_duration := 0.0
+	for day_offset_value in [-24.0, 0.0, 24.0]:
+		var day_offset := float(day_offset_value)
+		var candidate_rise: float = rise + day_offset
+		var candidate_set: float = candidate_rise + up_duration
+		var overlap_start := maxf(night_start, candidate_rise)
+		var overlap_end := minf(night_end, candidate_set)
+		var overlap_duration := overlap_end - overlap_start
+		if overlap_duration <= best_duration:
+			continue
+		best_duration = overlap_duration
+		best_start = overlap_start
+		best_end = overlap_end
+	if best_duration <= 0.001:
+		return 0.0
+	return fposmod((best_start + best_end) * 0.5, 24.0)
+
+
+func moon_visual_state_snapshot() -> Dictionary:
+	var hour := GameClock.hour_of_day()
+	var season_profile: Dictionary = season_light_profile.current_profile() \
+		if season_light_profile != null else {}
+	var sampled: Dictionary = moon_cycle.sample(
+		GameState.day,
+		hour,
+		float(season_profile.get("solar_noon_hour", 12.0)),
+		_snow_cover_amount > 0.02,
+		moon_phase_override_index) if moon_cycle != null else {}
+	if sampled.is_empty() and _moon_last_phase_id != "":
+		sampled["moon_phase_id"] = _moon_last_phase_id
+	sampled["moon_visibility"] = _moon_visibility
+	sampled["moon_weather_blocker"] = _active_moon_weather_blocker()
+	sampled["moon_phase_override_index"] = moon_phase_override_index
+	if sampled.has("moon_energy"):
+		sampled["moon_energy"] = float(sampled["moon_energy"]) \
+			* _moon_visibility
+	sampled["sun_energy"] = float(_sample_light_state(hour).get(
+		"sun_energy",
+		0.0))
+	return sampled
+
+
+func _update_current_sky_state(
+		light_state: Dictionary,
+		hour: float) -> void:
+	if sky_environment == null:
+		return
+	var profile: Dictionary = season_light_profile.current_profile() \
+		if season_light_profile != null else {}
+	var season_id := str(light_state.get(
+		"season_id",
+		profile.get("season_id", "spring")))
+	_current_sky_state = sky_environment.sample(
+		light_state,
+		light_state,
+		_weather_sky_state(),
+		hour,
+		season_id,
+		float(profile.get("sunrise_hour", 6.0)))
+
+
+func _weather_sky_state() -> Dictionary:
+	var result: Dictionary = {}
+	for type_id in ["cloud", "fog", "rain", "snow"]:
+		var event := WorldWeather.get_active_weather_event(type_id)
+		if event.is_empty():
+			continue
+		var strength := WorldWeather.weather_event_visual_strength(type_id)
+		if strength <= 0.0001:
+			continue
+		var spec: Dictionary = event.get("spec", {})
+		result[type_id] = {
+			"strength": strength,
+			"envelope": WorldWeather.weather_event_envelope(type_id),
+			"size": str(event.get("size", "medium")),
+			"coverage": float(spec.get(
+				"cloud_coverage",
+				spec.get("fog_density", 0.0))),
+		}
+	return result
+
+
+func _set_sky_reflection_parameters(material: ShaderMaterial) -> void:
+	if material == null or not _material_supports_sky_reflection(material):
+		return
+	var state := _current_sky_state
+	if state.is_empty():
+		return
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_cloud_texture",
+		WEATHER_NOISE_TEXTURE)
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_wave_texture",
+		WATER_STATIC_ICE_TEXTURE)
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_zenith_color",
+		state.get("zenith_color", Color("#6CA4C8")))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_upper_color",
+		state.get("upper_sky_color", Color("#93BED3")))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_horizon_color",
+		state.get("horizon_color", Color("#C5D7DC")))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_lower_haze_color",
+		state.get("lower_haze_color", Color("#D0D9D8")))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_celestial_color",
+		state.get("celestial_color", Color.WHITE))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_celestial_direction",
+		state.get("celestial_direction", Vector2.ZERO))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_moon_color",
+		state.get("moon_disc_color", Color("#E8EFFA")))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_moon_position",
+		state.get("moon_disc_position", Vector2(0.5, 0.2)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_moon_visibility",
+		float(state.get("moon_disc_visibility", 0.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_celestial_glow",
+		float(state.get("celestial_glow_strength", 0.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_star_visibility",
+		float(state.get("star_visibility", 0.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_night_factor",
+		float(state.get("night_factor", 0.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_moon_reflection",
+		float(state.get("moon_water_reflection", 0.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_strength",
+		float(state.get("reflection_strength", 0.5)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_contrast",
+		float(state.get("reflection_contrast", 0.6)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_blur",
+		float(state.get("reflection_blur", 0.35)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_wave_distortion",
+		float(state.get("wave_distortion", 0.04)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_horizon_boost",
+		float(state.get("horizon_reflection_boost", 0.12)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_time_seconds",
+		_water_time)
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_cloud_offset_px",
+		_cloud_shadow_offset_world_px())
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_cloud_scale_px",
+		float(WorldWeather.config.get(
+			"cloud_shadow",
+			{}).get("noise_scale_px", 1200.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_cloud_y_compression",
+		float(WorldWeather.config.get(
+			"cloud_shadow",
+			{}).get("y_compression", 1.414214)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_cloud_coverage",
+		float(state.get("cloud_shape_coverage", 0.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_cloud_strength",
+		float(state.get("cloud_shape_strength", 0.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_cloud_softness",
+		float(state.get("cloud_shape_softness", 0.12)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_cloud_rim_strength",
+		float(state.get("cloud_shape_rim_strength", 0.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_cloud_scale_factor",
+		float(state.get("cloud_shape_scale", 1.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_view_reflection_mix",
+		0.92 if _scene_reflection_should_composite() else 0.0)
+	_set_water_type_parameters(material, "channel", "flowing_channel")
+	_set_water_type_parameters(material, "deep", "deep_puddle")
+	_set_water_type_parameters(material, "shallow", "shallow_puddle")
+	_set_water_type_parameters(material, "snowmelt", "snowmelt_wet")
+
+
+func _set_water_type_parameters(
+		material: ShaderMaterial,
+		uniform_suffix: String,
+		water_type_id: String) -> void:
+	var profile: Dictionary = sky_environment.water_type(water_type_id)
+	_set_cached_shader_parameter(
+		material,
+		"sky_water_%s_strength" % uniform_suffix,
+		float(profile.get("strength_scale", 1.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_water_%s_blur" % uniform_suffix,
+		float(profile.get("blur_scale", 1.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_water_%s_contrast" % uniform_suffix,
+		float(profile.get("contrast_scale", 1.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_water_%s_wave" % uniform_suffix,
+		float(profile.get("wave_scale", 1.0)))
+	_set_cached_shader_parameter(
+		material,
+		"sky_water_%s_tint" % uniform_suffix,
+		profile.get("tint", Color("#6F8588")))
+
+
+func _material_supports_sky_reflection(material: ShaderMaterial) -> bool:
+	if material.shader == null:
+		return false
+	var file := material.shader.resource_path.get_file()
+	return file in [
+		"spring_tile.gdshader",
+		"grass_field_base.gdshader",
+		"lawn_field.gdshader",
+		"wasteland_field.gdshader",
+		"rain_sky_reflection.gdshader",
+	]
+
+
+func _scene_reflection_should_composite() -> bool:
+	if _rain_puddle_strength > 0.02 or _rain_visual_strength > 0.02:
+		return true
+	if world == null:
+		return false
+	var winter_ice_active := world.has_method("is_winter_ice_enabled") \
+		and bool(world.call("is_winter_ice_enabled"))
+	return int(world.get("water_cell_count")) > 0 \
+		and not winter_ice_active
+
+
 func _update_interior_lighting(
 		state: Dictionary,
 		force: bool = false) -> void:
@@ -3704,6 +4305,7 @@ func _set_material_parameters(
 		material,
 		"cloud_hole_amount",
 		float(cloud_shadow_tuning.get("large_hole_amount", 1.0)))
+	_set_sky_reflection_parameters(material)
 	_set_cached_shader_parameter(material, "sun_direction", sun_screen)
 	_set_cached_shader_parameter(
 		material,
@@ -3712,11 +4314,11 @@ func _set_material_parameters(
 	_set_cached_shader_parameter(
 		material,
 		"sun_color",
-		state["sun_color"])
+		state.get("direct_color", state["sun_color"]))
 	_set_cached_shader_parameter(
 		material,
 		"sun_energy",
-		float(state["sun_energy"]))
+		float(state.get("direct_energy", state["sun_energy"])))
 	_set_cached_shader_parameter(
 		material,
 		"sky_color",
@@ -3736,7 +4338,9 @@ func _set_material_parameters(
 	_set_cached_shader_parameter(
 		material,
 		"shadow_alpha",
-		float(state.get("shadow_alpha", 1.0)))
+		float(state.get(
+			"direct_shadow_alpha",
+			state.get("shadow_alpha", 1.0))))
 	_set_cached_shader_parameter(
 		material,
 		"exposure",
@@ -3886,6 +4490,18 @@ func _set_material_parameters(
 				"snow_cover_color",
 				"#dbe9f1")),
 			Color("#dbe9f1")))
+	_set_cached_shader_parameter(
+		material,
+		"snow_slush_color",
+		Color.from_string(
+			str(WorldWeather.config.get(
+				"snow_slush_color",
+				"#a9b4b3")),
+			Color("#a9b4b3")))
+	_set_cached_shader_parameter(
+		material,
+		"snow_slush_amount",
+		clampf(_snow_slush_amount, 0.0, 1.0))
 	_set_cached_shader_parameter(
 		material,
 		"snow_surface_scale",
@@ -4078,7 +4694,8 @@ func _update_fog(
 		float(drift_array[1]) if drift_array.size() > 1 else 0.003) \
 		* _weather_profile_value(
 			fog_profile,
-			"drift_speed_factor")
+			"drift_speed_factor") \
+		* WindField.fog_drift_multiplier()
 	fog_material.set_shader_parameter("fog_intensity", intensity)
 	fog_material.set_shader_parameter("fog_time", _fog_time)
 	fog_material.set_shader_parameter(
@@ -4147,7 +4764,8 @@ func _update_fog(
 		float(weather_config.get("fog_evaporation", 0.10))
 			* _weather_profile_value(
 				fog_profile,
-				"evaporation_scale"))
+				"evaporation_scale")
+			* WindField.fog_evaporation_multiplier())
 	fog_material.set_shader_parameter(
 		"scatter_strength",
 		float(weather_config.get("fog_scatter_strength", 0.09)))
@@ -4213,6 +4831,135 @@ func _game_hours_delta(delta: float) -> float:
 		return 0.0
 	return delta * GameClock.time_scale() * 24.0 \
 		/ maxf(GameClock.cycle_length_seconds, 0.001)
+
+
+func _on_game_time_skipped(game_hours: float) -> void:
+	var hours := maxf(game_hours, 0.0)
+	if hours <= 0.0:
+		return
+	# Moon visibility is a short temporal mix, not a physical phase value.
+	# Rebuild it after skipped time instead of carrying a stale full-brightness
+	# state into a later night.
+	_moon_visibility = 0.0
+	var equivalent_seconds := hours * GameClock.cycle_length_seconds / 24.0
+	_rain_time += equivalent_seconds
+	_fog_time += equivalent_seconds
+	_advance_cloud_shadow_drift(equivalent_seconds)
+	var rain_target := WorldWeather.weather_event_visual_strength("rain")
+	if rain_target > 0.001:
+		_rain_wetness = move_toward(
+			_rain_wetness,
+			clampf(rain_target, 0.0, 1.0),
+			hours / 0.4)
+	else:
+		_rain_wetness = move_toward(
+			_rain_wetness,
+			0.0,
+			hours / maxf(
+				0.75 / maxf(WindField.wet_dry_multiplier(), 0.01),
+				0.05))
+	_update_rain_puddle_strength(hours)
+	_advance_snow_cover_hours(hours)
+
+
+func _advance_snow_cover_hours(game_hours: float) -> void:
+	var snow_target := WorldWeather.weather_event_visual_strength("snow")
+	var target_profile := _weather_size_profile(
+		"snow_ground",
+		str(WorldWeather.get_active_weather_event(
+			"snow").get("size", "medium")))
+	if target_profile.is_empty():
+		target_profile = _weather_size_profile("snow_ground", "small")
+	var winter_base := 0.0
+	if SeasonCalendar.current_season_id() == "winter":
+		winter_base = _weather_profile_value(
+			_weather_size_profile("snow_ground", "small"),
+			"visual_intensity_scale",
+			1.0)
+	var cover_target := maxf(
+		snow_target * _weather_profile_value(
+			target_profile,
+			"visual_intensity_scale"),
+		winter_base)
+	var equivalent_seconds := game_hours \
+		* GameClock.cycle_length_seconds / 24.0
+	var cover_speed := _snow_cover_rate_per_second(
+		cover_target > _snow_cover_amount,
+		str(WorldWeather.get_active_weather_event(
+			"snow").get("size", _snow_size_id if _snow_size_id != "" else "small")))
+	if cover_target < _snow_cover_amount \
+			and WorldWeather.weather_event_visual_strength("rain") > 0.001:
+		cover_speed *= 6.0
+	var was_melting := cover_target < _snow_cover_amount
+	_snow_cover_amount = move_toward(
+		_snow_cover_amount,
+		clampf(cover_target, 0.0, 1.0),
+		equivalent_seconds * maxf(cover_speed, 0.0))
+	_update_snow_slush(game_hours, was_melting)
+
+
+func _update_snow_slush(game_hours: float, melting: bool) -> void:
+	if _snow_cover_amount <= 0.001:
+		_snow_slush_amount = 0.0
+		return
+	var hours := maxf(game_hours, 0.0)
+	if hours <= 0.0:
+		return
+	var target := 0.0
+	var transition_hours := maxf(float(WorldWeather.config.get(
+		"snow_slush_dry_rate_hours",
+		0.60)), 0.001)
+	var rain_strength := WorldWeather.weather_event_visual_strength("rain")
+	if rain_strength > 0.001:
+		target = clampf(maxf(rain_strength, 0.45), 0.0, 1.0)
+		transition_hours = maxf(float(WorldWeather.config.get(
+			"snow_slush_wet_rate_hours",
+			0.30)), 0.001)
+	elif melting:
+		target = smoothstep(0.70, 0.08, _snow_cover_amount)
+		transition_hours = maxf(float(WorldWeather.config.get(
+			"snow_slush_melt_rate_hours",
+			0.75)), 0.001)
+	_snow_slush_amount = move_toward(
+		clampf(_snow_slush_amount, 0.0, 1.0),
+		target,
+		hours / transition_hours)
+
+
+func _snow_cover_rate_per_second(
+		growing: bool,
+		size_id: String) -> float:
+	var duration_hours: float
+	if growing:
+		duration_hours = float({
+			"small": 3.0,
+			"medium": 6.0,
+			"large": 12.0,
+		}.get(size_id, 6.0))
+	elif SeasonCalendar.current_season_id() == "winter":
+		duration_hours = float({
+			"small": 3.0,
+			"medium": 6.0,
+			"large": 12.0,
+		}.get(size_id, 6.0))
+	else:
+		if _winter_snow_residual:
+			duration_hours = 6.0 * 24.0
+		else:
+			duration_hours = float({
+				"small": 9.0,
+				"medium": 18.0,
+				"large": 30.0,
+			}.get(size_id, 18.0))
+	var seconds_per_game_hour := maxf(
+		GameClock.cycle_length_seconds / 24.0,
+		0.001)
+	var rate := 1.0 / maxf(
+		duration_hours * seconds_per_game_hour,
+		0.001)
+	if not growing:
+		rate *= WindField.snow_melt_multiplier()
+	return rate
 
 
 func _weather_size_profile(
@@ -4311,15 +5058,22 @@ func _update_cloud_shadow(delta: float) -> void:
 		_cloud_shadow_strength,
 		target,
 		maxf(delta, 0.0) * float(settings.get("fade_speed", 1.8)))
-	_cloud_shadow_time += _fog_time_delta(delta)
+	_advance_cloud_shadow_drift(_fog_time_delta(delta))
 	_refresh_cloud_shadow_layout()
 
 
 func _cloud_shadow_offset_world_px() -> Vector2:
+	return _cloud_shadow_layout_offset + _cloud_shadow_drift_offset_px
+
+
+func _advance_cloud_shadow_drift(seconds: float) -> void:
+	if seconds <= 0.0:
+		return
 	var settings: Dictionary = WorldWeather.config.get("cloud_shadow", {})
-	return _cloud_shadow_layout_offset \
-		+ _cloud_shadow_drift_direction * _cloud_shadow_time \
-			* float(settings.get("speed_px_per_second", 12.0))
+	_cloud_shadow_time += seconds
+	_cloud_shadow_drift_offset_px += _cloud_shadow_drift_direction \
+		* float(settings.get("speed_px_per_second", 12.0)) \
+		* WindField.cloud_motion_multiplier() * seconds
 
 
 func _update_god_rays(
@@ -4357,6 +5111,11 @@ func _update_god_rays(
 		"cloud_shadow",
 		{})
 	var sun_color: Color = state.get("sun_color", Color.WHITE)
+	var beam_color := sun_color.lerp(
+		Color.from_string(
+			str(ray_settings.get("gold_tint_color", "#ffd36a")),
+			Color("#ffd36a")),
+		clampf(float(ray_settings.get("gold_tint_mix", 0.20)), 0.0, 1.0))
 	var ray_energy := clampf(
 		float(cloud_shadow_tuning.get("god_ray_energy", 1.0)),
 		0.0,
@@ -4394,7 +5153,7 @@ func _update_god_rays(
 		sun_screen)
 	god_ray_material.set_shader_parameter(
 		"beam_color",
-		Vector3(sun_color.r, sun_color.g, sun_color.b))
+		Vector3(beam_color.r, beam_color.g, beam_color.b))
 	god_ray_material.set_shader_parameter(
 		"sun_energy",
 		float(state.get("sun_energy", 0.0)))
@@ -4492,6 +5251,7 @@ func weather_visual_state_to_dict() -> Dictionary:
 	return {
 		"version": 1,
 		"rain_visual_strength": _rain_visual_strength,
+		"rain_wetness": _rain_wetness,
 		"rain_puddle_strength": _rain_puddle_strength,
 		"rain_puddle_was_raining": _rain_puddle_was_raining,
 		"rain_puddle_linger_remaining_hours":
@@ -4500,7 +5260,11 @@ func weather_visual_state_to_dict() -> Dictionary:
 		"puddle_size": _puddle_size_id,
 		"snow_visual_strength": _snow_visual_strength,
 		"snow_cover_amount": _snow_cover_amount,
+		"snow_slush_amount": _snow_slush_amount,
 		"snow_size": _snow_size_id,
+		"winter_snow_residual": _winter_snow_residual,
+		"snow_season_id": _snow_season_id,
+		"cloud_shadow_drift_offset_px": _cloud_shadow_drift_offset_px,
 	}
 
 
@@ -4508,6 +5272,11 @@ func apply_weather_visual_state(saved: Dictionary) -> void:
 	var has_saved_state := not saved.is_empty()
 	_rain_visual_strength = clampf(
 		float(saved.get("rain_visual_strength", 0.0))
+			if has_saved_state else 0.0,
+		0.0,
+		1.0)
+	_rain_wetness = clampf(
+		float(saved.get("rain_wetness", 0.0))
 			if has_saved_state else 0.0,
 		0.0,
 		1.0)
@@ -4534,12 +5303,34 @@ func apply_weather_visual_state(saved: Dictionary) -> void:
 			if has_saved_state else 0.0,
 		0.0,
 		1.0)
+	_snow_slush_amount = clampf(
+		float(saved.get("snow_slush_amount", 0.0))
+			if has_saved_state else 0.0,
+		0.0,
+		1.0)
 	_rain_size_id = str(saved.get("rain_size", "")) \
 		if has_saved_state else ""
 	_puddle_size_id = str(saved.get("puddle_size", "")) \
 		if has_saved_state else ""
 	_snow_size_id = str(saved.get("snow_size", "")) \
 		if has_saved_state else ""
+	_winter_snow_residual = bool(saved.get(
+		"winter_snow_residual",
+		false)) if has_saved_state else false
+	_snow_season_id = str(saved.get("snow_season_id", "spring")) \
+		if has_saved_state else "spring"
+	_cloud_shadow_drift_offset_px = Vector2.ZERO
+	if has_saved_state:
+		var cloud_offset_value: Variant = saved.get(
+			"cloud_shadow_drift_offset_px",
+			Vector2.ZERO)
+		if cloud_offset_value is Vector2:
+			_cloud_shadow_drift_offset_px = cloud_offset_value
+		elif cloud_offset_value is Array \
+				and (cloud_offset_value as Array).size() >= 2:
+			_cloud_shadow_drift_offset_px = Vector2(
+				float(cloud_offset_value[0]),
+				float(cloud_offset_value[1]))
 	_rain_size_profile = _weather_size_profile(
 		"rain",
 		_rain_size_id) if _rain_size_id != "" else {}
@@ -4555,6 +5346,8 @@ func apply_weather_visual_state(saved: Dictionary) -> void:
 	_rain_particle_amount = -1
 	_rain_effects_were_active = false
 	_rain_reflection_refresh_elapsed = 0.0
+	_rain_viewport_refresh_elapsed = 0.0
+	_rain_camera_valid = false
 
 
 func _update_rain_visual_strength(delta: float) -> void:
@@ -4565,12 +5358,26 @@ func _update_rain_visual_strength(delta: float) -> void:
 		_rain_size_id = str(active_rain.get("size", "medium"))
 		_puddle_size_profile = _active_weather_size_profile("puddle")
 	var target := WorldWeather.weather_event_visual_strength("rain")
+	var game_hours_delta := _game_hours_delta(delta)
 	var speed := 2.4 if target > _rain_visual_strength else 4.0
 	_rain_visual_strength = move_toward(
 		_rain_visual_strength,
 		target,
 		maxf(delta, 0.0) * speed)
-	_update_rain_puddle_strength(_game_hours_delta(delta))
+	if target > 0.001:
+		_rain_wetness = move_toward(
+			_rain_wetness,
+			clampf(target, 0.0, 1.0),
+			maxf(game_hours_delta, 0.0) / 0.4)
+	else:
+		var wet_dry_hours := 0.75 / maxf(
+			WindField.wet_dry_multiplier(),
+			0.01)
+		_rain_wetness = move_toward(
+			_rain_wetness,
+			0.0,
+			maxf(game_hours_delta, 0.0) / maxf(wet_dry_hours, 0.05))
+	_update_rain_puddle_strength(game_hours_delta)
 
 
 func _update_rain_puddle_strength(game_hours_delta: float) -> void:
@@ -4642,7 +5449,8 @@ func _update_rain_puddle_strength(game_hours_delta: float) -> void:
 		float(weather_config.get("rain_puddle_dry_hours", 1.5))
 			* _weather_profile_value(
 				_puddle_size_profile,
-				"dry_scale"),
+				"dry_scale")
+			/ maxf(WindField.wet_dry_multiplier(), 0.01),
 		0.05)
 	_rain_puddle_strength = move_toward(
 		_rain_puddle_strength,
@@ -4652,6 +5460,17 @@ func _update_rain_puddle_strength(game_hours_delta: float) -> void:
 
 func _update_snow(state: Dictionary, delta: float) -> void:
 	_refresh_snow_cover_layout()
+	var current_season := SeasonCalendar.current_season_id()
+	if current_season != _snow_season_id:
+		if _snow_season_id == "winter" \
+				and current_season == "spring" \
+				and _snow_cover_amount > 0.01:
+			_winter_snow_residual = true
+		elif current_season != "spring":
+			_winter_snow_residual = false
+		_snow_season_id = current_season
+	if current_season != "spring":
+		_winter_snow_residual = false
 	var active_snow_fall_profile := _active_visual_size_profile(
 		"snow",
 		"snow_fall")
@@ -4688,24 +5507,25 @@ func _update_snow(state: Dictionary, delta: float) -> void:
 	var particle_speed := 2.2 if particle_target > _snow_visual_strength \
 		else 1.2
 	var effect_delta := _fog_time_delta(delta)
+	var game_hours_delta := _game_hours_delta(delta)
 	_snow_visual_strength = move_toward(
 		_snow_visual_strength,
 		particle_target,
 		maxf(effect_delta, 0.0) * particle_speed)
-	var cover_speed := float(WorldWeather.config.get(
-		"snow_ground_growth_speed",
-		0.22)) * _weather_profile_value(
-			_snow_ground_profile,
-			"ground_growth_scale") \
-			if cover_target > _snow_cover_amount else float(
-			WorldWeather.config.get("snow_ground_melt_speed", 0.055)) \
-			* _weather_profile_value(
-				_snow_ground_profile,
-				"ground_melt_scale")
+	var cover_speed := _snow_cover_rate_per_second(
+		cover_target > _snow_cover_amount,
+		_snow_size_id if _snow_size_id != "" else "small")
+	var was_melting := cover_target < _snow_cover_amount
+	if cover_target < _snow_cover_amount \
+			and WorldWeather.weather_event_visual_strength("rain") > 0.001:
+		cover_speed *= 6.0
 	_snow_cover_amount = move_toward(
 		_snow_cover_amount,
 		clampf(cover_target, 0.0, 1.0),
 		maxf(effect_delta, 0.0) * maxf(cover_speed, 0.0))
+	_update_snow_slush(game_hours_delta, was_melting)
+	if _snow_cover_amount <= 0.001:
+		_winter_snow_residual = false
 	if snow_layer == null or snow_particles == null:
 		return
 	var visible := _snow_visual_strength > 0.001
@@ -4724,9 +5544,8 @@ func _update_snow(state: Dictionary, delta: float) -> void:
 	var inverse_screen_zoom := 1.0 / maxf(
 		(absf(camera_zoom.x) + absf(camera_zoom.y)) * 0.5,
 		0.001)
-	var wind_speed := float(WorldWeather.config.get(
-		"snow_wind_px_per_second",
-		18.0)) * _weather_profile_value(
+	var wind_speed := WindField.snow_wind_speed_px() \
+		* _weather_profile_value(
 			_snow_fall_profile,
 			"fall_speed_scale")
 	var fall_speed := maxf(float(WorldWeather.config.get(
@@ -4992,7 +5811,7 @@ func _update_rain(
 	if not rain_layer.visible:
 		if rain_particles != null:
 			rain_particles.emitting = false
-		_update_rain_reflection_and_ripples(
+		_update_rain_reflection(
 			state,
 			sun_screen,
 			Vector2(get_viewport().get_visible_rect().size),
@@ -5068,7 +5887,7 @@ func _update_rain(
 				"overlay_density_scale"))
 	rain_material.set_shader_parameter(
 		"rain_slant",
-		float(weather_config.get("rain_slant", 0.10))
+		WindField.rain_slant()
 			* _weather_profile_value(
 				rain_profile,
 				"slant_scale"))
@@ -5106,15 +5925,20 @@ func _update_rain(
 			520.0 * rain_particle_speed_scale
 		rain_particles.initial_velocity_max = \
 			820.0 * rain_particle_speed_scale
+		var rain_gravity_y := 420.0 * rain_particle_speed_scale
+		var rain_slant := WindField.rain_slant()
+		rain_particles.direction = Vector2(
+			rain_slant,
+			1.0).normalized()
 		rain_particles.gravity = Vector2(
-			72.0 * rain_particle_speed_scale,
-			420.0 * rain_particle_speed_scale)
+			rain_gravity_y * rain_slant,
+			rain_gravity_y)
 		rain_particles.modulate = Color(
 			rain_color.r,
 			rain_color.g,
 			rain_color.b,
 			rain_visibility)
-	_update_rain_reflection_and_ripples(
+	_update_rain_reflection(
 		state,
 		sun_screen,
 		viewport_size,
@@ -5178,13 +6002,12 @@ func _rain_local_light_sample(
 	}
 
 
-func _update_rain_reflection_and_ripples(
+func _update_rain_reflection(
 		state: Dictionary,
 		sun_screen: Vector3,
 		viewport_size: Vector2,
 		delta: float) -> void:
-	if rain_reflection_viewport == null \
-			or rain_ripple_viewport == null:
+	if rain_reflection_viewport == null:
 		return
 	var rain_active := _rain_visual_strength > 0.001
 	var puddle_active := _rain_puddle_strength > 0.001
@@ -5200,37 +6023,41 @@ func _update_rain_reflection_and_ripples(
 		and not _reflection_effects_were_active
 	_rain_effects_were_active = rain_active
 	_reflection_effects_were_active = reflection_active
+	var camera_origin: Vector2 = camera.get_screen_center_position() \
+		if camera != null else Vector2.ZERO
+	var camera_zoom: Vector2 = camera.zoom if camera != null else Vector2.ONE
+	var camera_changed := not _rain_camera_valid \
+		or not _rain_camera_origin.is_equal_approx(camera_origin) \
+		or not _rain_camera_zoom.is_equal_approx(camera_zoom)
+	_rain_camera_valid = true
+	_rain_camera_origin = camera_origin
+	_rain_camera_zoom = camera_zoom
+	_rain_viewport_refresh_elapsed += maxf(delta, 0.0)
+	var refresh_hz := RAIN_VIEWPORT_ACTIVE_HZ \
+		if camera_changed or GameClock.time_scale() > 1.01 \
+		else RAIN_VIEWPORT_IDLE_HZ
+	var refresh_due := starting or reflection_starting \
+		or camera_changed \
+		or _rain_viewport_refresh_elapsed >= 1.0 / refresh_hz
+	if refresh_due:
+		_rain_viewport_refresh_elapsed = 0.0
 	rain_reflection_viewport.render_target_update_mode = \
-		SubViewport.UPDATE_ALWAYS if reflection_active \
+		SubViewport.UPDATE_ONCE if reflection_active and refresh_due \
 		else SubViewport.UPDATE_DISABLED
-	rain_ripple_viewport.render_target_update_mode = \
-		SubViewport.UPDATE_ALWAYS if rain_active \
-		else SubViewport.UPDATE_DISABLED
-	if rain_ripple_particles != null:
-		if starting:
-			rain_ripple_particles.restart(true)
-			if rain_particles != null:
-				rain_particles.restart(true)
-		rain_ripple_particles.emitting = rain_active \
-			and not GameClock.paused \
-			and GameClock.phase == GameClock.Phase.RUNNING
-		if not GameClock.paused \
-				and GameClock.phase == GameClock.Phase.RUNNING:
-			rain_ripple_particles.speed_scale = clampf(
-				GameClock.time_scale(),
-				0.35,
-				4.0)
+	if starting and rain_particles != null:
+		rain_particles.restart(true)
+	if not reflection_active and not rain_active:
+		return
+	if reflection_active:
+		_rain_reflection_refresh_elapsed += maxf(delta, 0.0)
+		if reflection_starting or _rain_reflection_refresh_elapsed >= 0.25:
+			_rain_reflection_refresh_elapsed = 0.0
+			_refresh_rain_reflection_sources()
+			_sync_rain_reflection_proxies(true)
 		else:
-			rain_ripple_particles.speed_scale = 0.0
+			_sync_rain_reflection_proxies(false)
 	if not reflection_active:
 		return
-	_rain_reflection_refresh_elapsed += maxf(delta, 0.0)
-	if reflection_starting or _rain_reflection_refresh_elapsed >= 0.25:
-		_rain_reflection_refresh_elapsed = 0.0
-		_refresh_rain_reflection_sources()
-		_sync_rain_reflection_proxies(true)
-	else:
-		_sync_rain_reflection_proxies(false)
 	var reflection_scale := clampf(
 		float(WorldWeather.config.get("rain_reflection_scale", 0.5)),
 		0.25,
@@ -5240,25 +6067,6 @@ func _update_rain_reflection_and_ripples(
 		maxi(int(round(viewport_size.y * reflection_scale)), 180))
 	if rain_reflection_viewport.size != reflection_size:
 		rain_reflection_viewport.size = reflection_size
-	var ripple_size := Vector2i(
-		maxi(int(round(viewport_size.x * 0.35)), 256),
-		maxi(int(round(viewport_size.y * 0.35)), 144))
-	if rain_ripple_viewport.size != ripple_size:
-		rain_ripple_viewport.size = ripple_size
-	var camera_origin: Vector2 = camera.get_screen_center_position() \
-		if camera != null else Vector2.ZERO
-	var camera_zoom: Vector2 = camera.zoom if camera != null else Vector2.ONE
-	var ripple_scale := Vector2(ripple_size) / viewport_size
-	rain_ripple_viewport.canvas_transform = Transform2D(
-		Vector2(ripple_scale.x, 0.0),
-		Vector2(0.0, ripple_scale.y),
-		Vector2.ZERO) * get_viewport().get_canvas_transform()
-	if rain_ripple_particles != null:
-		rain_ripple_particles.position = camera_origin
-		rain_ripple_particles.emission_rect_extents = \
-			viewport_size / Vector2(
-				maxf(camera_zoom.x, 0.1),
-				maxf(camera_zoom.y, 0.1)) * 0.62
 	var reflection_viewport_scale := Vector2(reflection_size) / viewport_size
 	var reflection_scale_transform := Transform2D(
 		Vector2(reflection_viewport_scale.x, 0.0),
@@ -5267,31 +6075,7 @@ func _update_rain_reflection_and_ripples(
 	rain_reflection_viewport.canvas_transform = \
 		reflection_scale_transform * get_viewport().get_canvas_transform()
 	if rain_reflection_sky_material != null:
-		var sky_color: Color = state.get("sky_color", Color.WHITE)
-		var sun_color: Color = state.get("sun_color", Color.WHITE)
-		rain_reflection_sky_material.set_shader_parameter(
-			"sky_top_color",
-			Color(
-				sky_color.r * 0.10,
-				sky_color.g * 0.10,
-				sky_color.b * 0.10,
-				1.0))
-		rain_reflection_sky_material.set_shader_parameter(
-			"sky_horizon_color",
-			Color(
-				sky_color.lerp(sun_color, 0.08).r * 0.18,
-				sky_color.lerp(sun_color, 0.08).g * 0.18,
-				sky_color.lerp(sun_color, 0.08).b * 0.18,
-				1.0))
-		rain_reflection_sky_material.set_shader_parameter(
-			"sun_color",
-			sun_color)
-		rain_reflection_sky_material.set_shader_parameter(
-			"sun_screen_direction",
-			sun_screen)
-		rain_reflection_sky_material.set_shader_parameter(
-			"sun_energy",
-			float(state.get("sun_energy", 0.0)))
+		_set_sky_reflection_parameters(rain_reflection_sky_material)
 		rain_reflection_sky_material.set_shader_parameter(
 			"rain_intensity",
 			_rain_puddle_strength)
@@ -5305,20 +6089,11 @@ func _set_rain_material_parameters(material: ShaderMaterial) -> void:
 	material.set_shader_parameter(
 		"water_reflection_texture",
 		rain_reflection_viewport.get_texture())
-	material.set_shader_parameter(
-		"water_ripple_texture",
-		rain_ripple_viewport.get_texture())
-	if rain_ripple_viewport != null:
-		material.set_shader_parameter(
-			"water_ripple_texel_size",
-			Vector2.ONE / Vector2(rain_ripple_viewport.size))
 	material.set_shader_parameter("rain_intensity", _rain_visual_strength)
+	material.set_shader_parameter("rain_wetness", _rain_wetness)
 	material.set_shader_parameter(
 		"rain_puddle_intensity",
 		_rain_puddle_strength)
-	material.set_shader_parameter(
-		"rain_splash_intensity",
-		_rain_visual_strength)
 	material.set_shader_parameter("rain_time_seconds", _rain_time)
 	material.set_shader_parameter(
 		"rain_puddle_threshold",
@@ -5353,22 +6128,11 @@ func _set_rain_material_parameters(material: ShaderMaterial) -> void:
 		"rain_puddle_offset_px",
 		_rain_puddle_layout_offset)
 	material.set_shader_parameter(
-		"rain_ripple_strength",
-		float(weather_config.get("rain_ripple_strength", 0.72))
-			* _weather_profile_value(
-				_puddle_size_profile,
-				"ripple_scale")
-			* _rain_visual_strength)
-	material.set_shader_parameter(
 		"rain_reflection_strength",
 		float(weather_config.get("rain_reflection_strength", 0.78))
 			* _weather_profile_value(
 				_puddle_size_profile,
 				"reflection_scale"))
-	material.set_shader_parameter(
-		"rain_ripple_uv_strength",
-		float(weather_config.get("rain_ripple_uv_strength", 0.018))
-			* _rain_visual_strength)
 
 
 func _set_buildable_water_parameters(material: ShaderMaterial) -> void:
@@ -5393,10 +6157,16 @@ func _set_buildable_water_parameters(material: ShaderMaterial) -> void:
 		field_texture)
 	material.set_shader_parameter(
 		"buildable_water_highlight_texture",
-		WATER_HIGHLIGHT_NOISE_TEXTURE)
+		WATER_STATIC_ICE_TEXTURE)
+	material.set_shader_parameter(
+		"buildable_water_highlight_mask_texture",
+		WATER_REFLECTION_NOISE_TEXTURE)
+	material.set_shader_parameter(
+		"buildable_water_highlight_static",
+		1.0)
 	material.set_shader_parameter(
 		"buildable_water_reflection_noise_texture",
-		WATER_REFLECTION_NOISE_TEXTURE)
+		WATER_STATIC_ICE_TEXTURE)
 	material.set_shader_parameter(
 		"buildable_water_fill_mask_texture",
 		WATER_FILL_MASK_TEXTURE)

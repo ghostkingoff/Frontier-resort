@@ -63,6 +63,7 @@ func _run_roundtrip() -> void:
 		},
 	}
 	spring._rain_visual_strength = 0.82
+	spring._rain_wetness = 0.43
 	spring._rain_puddle_strength = 0.67
 	spring._rain_puddle_was_raining = true
 	spring._rain_puddle_linger_remaining_hours = 1.4
@@ -76,6 +77,7 @@ func _run_roundtrip() -> void:
 		"large")
 	spring._snow_visual_strength = 0.58
 	spring._snow_cover_amount = 0.64
+	spring._snow_slush_amount = 0.37
 	spring._snow_size_id = "medium"
 	spring._snow_fall_profile = spring._weather_size_profile(
 		"snow_fall",
@@ -83,12 +85,16 @@ func _run_roundtrip() -> void:
 	spring._snow_ground_profile = spring._weather_size_profile(
 		"snow_ground",
 		"medium")
+	WindField.set_level(2)
+	WindField.gust_multiplier = 1.12
+	WindField._wind_time_seconds = 321.0
 	GameClock.paused = true
 	var saved_ok := SaveManager.save_game(1)
 	var data := SaveManager.load_game(1)
 	var weather_saved: Variant = data.get("weather", {})
 	var world_weather_saved: Dictionary = {}
 	var visual_weather_saved: Dictionary = {}
+	var wind_weather_saved: Dictionary = {}
 	if weather_saved is Dictionary:
 		var world_value: Variant = (weather_saved as Dictionary).get(
 			"world",
@@ -96,10 +102,15 @@ func _run_roundtrip() -> void:
 		var visual_value: Variant = (weather_saved as Dictionary).get(
 			"visuals",
 			{})
+		var wind_value: Variant = (weather_saved as Dictionary).get(
+			"wind",
+			{})
 		if world_value is Dictionary:
 			world_weather_saved = world_value as Dictionary
 		if visual_value is Dictionary:
 			visual_weather_saved = visual_value as Dictionary
+		if wind_value is Dictionary:
+			wind_weather_saved = wind_value as Dictionary
 	var active_saved: Dictionary = world_weather_saved.get(
 		"active_weather_events",
 		{})
@@ -165,6 +176,20 @@ func _run_roundtrip() -> void:
 		str(rain.get("spec", {}).get("id", "")) == "rain.large",
 		str(rain.get("spec", {}).get("id", "")))
 	failed += _check(
+		"全局风与湿地面状态恢复",
+		int(wind_weather_saved.get("level", -1)) == 2
+			and is_equal_approx(
+				float(wind_weather_saved.get("gust_multiplier", 0.0)),
+				1.12)
+			and is_equal_approx(
+				WindField._wind_time_seconds,
+				321.0)
+			and is_equal_approx(spring._rain_wetness, 0.43),
+		"wind=%s wetness=%.2f" % [
+			JSON.stringify(wind_weather_saved),
+			spring._rain_wetness,
+		])
+	failed += _check(
 		"当天自动天气计划恢复",
 		bool(restored_schedule_rain.get("fired", false))
 			and is_equal_approx(
@@ -191,11 +216,14 @@ func _run_roundtrip() -> void:
 			and spring._rain_size_id == "large"
 			and spring._puddle_size_id == "large"
 			and is_equal_approx(spring._snow_cover_amount, 0.64)
+			and is_equal_approx(spring._snow_slush_amount, 0.37)
 			and spring._snow_size_id == "medium",
-		"puddle=%.2f linger=%.2f snow=%.2f" % [
+		"wetness=%.2f puddle=%.2f linger=%.2f snow=%.2f slush=%.2f" % [
+			spring._rain_wetness,
 			spring._rain_puddle_strength,
 			spring._rain_puddle_linger_remaining_hours,
 			spring._snow_cover_amount,
+			spring._snow_slush_amount,
 		])
 	failed += _check(
 		"雨雪粒子可视强度即时恢复",
@@ -212,9 +240,11 @@ func _run_roundtrip() -> void:
 		"旧存档无天气字段可继续读取",
 		WorldWeather.get_active_weather_events().is_empty()
 			and is_zero_approx(spring._rain_puddle_strength)
+			and is_zero_approx(spring._rain_wetness)
 			and is_zero_approx(spring._snow_cover_amount),
-		"active=%d puddle=%.2f snow=%.2f" % [
+		"active=%d wetness=%.2f puddle=%.2f snow=%.2f" % [
 			WorldWeather.get_active_weather_events().size(),
+			spring._rain_wetness,
 			spring._rain_puddle_strength,
 			spring._snow_cover_amount,
 		])

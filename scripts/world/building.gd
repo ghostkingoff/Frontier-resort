@@ -9,6 +9,8 @@ const LIGHT_LAYER_INTERIOR := 4
 
 
 const CELL := 32
+const FOOTPRINT_GROUND_TILE_PATH := \
+	"res://art/generated/building_footprint_tile.png"
 const INTERIOR_NAV_STEP := 8
 const INTERIOR_BODY_RADIUS := 8.0
 const INTERIOR_WALK_MASK_COLOR := Color(0.305882, 0.780392, 0.215686, 1.0)
@@ -29,7 +31,7 @@ var invested: int = 0        # 建造 + 升级一共花掉的钱，拆除时按�
 var world: Node2D
 
 var exterior: Sprite2D
-var ground_face: Sprite2D           # 分层建筑素材的地面层（真实占地）
+var ground_face: Sprite2D           # 地面模式中按 footprint 生成并填满的占地图层
 var ground_terrain: Sprite2D        # 地面视图之外的永久地形装饰层
 var interior_texture: Sprite2D      # 分层建筑素材的屋内层
 var interior: Node2D
@@ -82,9 +84,15 @@ var light_off_hour: float:
 var rot_step := 0                      # 可旋转建筑的朝向：0=下、1=左、2=上、3=右（顺时针一档 90°）
 var _render_chunk_visible := true
 var _applied_view_mode: int = World.ViewMode.ROOF
+static var _footprint_ground_texture_cache: Dictionary = {}
+static var _interior_nav_cache: Dictionary = {}
 
 
-func setup(building_data: Dictionary, at_cell: Vector2i, world_ref: Node2D) -> void:
+func setup(
+		building_data: Dictionary,
+		at_cell: Vector2i,
+		world_ref: Node2D,
+		preview_only: bool = false) -> void:
 	data = building_data
 	world = world_ref
 	id = str(data.get("id", ""))
@@ -94,7 +102,7 @@ func setup(building_data: Dictionary, at_cell: Vector2i, world_ref: Node2D) -> v
 	position = world.cell_to_world(cell)
 	z_index = int(position.y)
 	invested = int(data.get("cost", 0))
-	_build_visuals()
+	_build_visuals(preview_only)
 	apply_view_mode(int(world.view_mode))
 	_refresh_label()
 	set_process(is_clinic() or service() == "cleaning")   # 医院推进治疗，保洁间维持保洁工人
@@ -327,7 +335,15 @@ func service() -> String:
 	return str(data.get("service", ""))
 
 
-func _build_visuals() -> void:
+func blocks_grass_footprint_growth() -> bool:
+	if bool(data.get("grass_footprint_exempt", false)):
+		return false
+	if str(data.get("category", "")) == "landscape":
+		return false
+	return str(data.get("lighting_kind", "")) != "street_lamp"
+
+
+func _build_visuals(preview_only: bool = false) -> void:
 	var cfg: Dictionary = data.get("sprite", {})
 	var rect_arr: Array = cfg.get("rect", [0, 0, 64, 64])
 	var rect := Rect2(rect_arr[0], rect_arr[1], rect_arr[2], rect_arr[3])
@@ -338,11 +354,12 @@ func _build_visuals() -> void:
 		tex = load(str(cfg.get("atlas", "")))
 
 	if uses_layers:
-		_build_layered_visuals(layered_cfg)
+		_build_layered_visuals(layered_cfg, preview_only)
 	elif THREE_QUARTER_VIEW:
 		_build_three_quarter(tex, rect, footprint.x * CELL, footprint.y * CELL)
 	else:
 		_build_front_view(tex, rect)
+	_build_footprint_ground_face()
 
 	# ---------- 三层显示 ----------
 	#   地面层：World 里的 Ground / Decor（z 很低，永远在最底下）
@@ -389,7 +406,8 @@ func _build_visuals() -> void:
 				cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				interior.add_child(cr)
 
-	_build_label()
+	if not preview_only:
+		_build_label()
 
 	# 把外观相关的节点收进「屋顶层」，其余逻辑（旋转、灯光、显隐）都照旧
 	roof_root = Node2D.new()
@@ -417,7 +435,8 @@ func _build_visuals() -> void:
 		for node in [exterior, side_face, front_face, roof_face]:
 			if node != null and node.get_parent() == self:
 				node.reparent(roof_root, false)
-	_register_global_layers()
+	if not preview_only:
+		_register_global_layers()
 	_relayer()
 
 
@@ -429,18 +448,62 @@ func _has_interior_visual() -> bool:
 		or service() != ""
 
 
-func _build_layered_visuals(cfg: Dictionary) -> void:
+func _build_layered_visuals(
+		cfg: Dictionary,
+		preview_only: bool = false) -> void:
 	var origin_arr: Array = cfg.get("origin", [0, 0])
 	layer_origin = Vector2i(int(origin_arr[0]), int(origin_arr[1]))
-	ground_face = _make_layer_sprite("GroundLayer", str(cfg.get("ground", "")))
-	ground_face.z_index = -1
-	add_child(ground_face)
 	var terrain_path := str(cfg.get("ground_terrain", ""))
 	if terrain_path != "" and ResourceLoader.exists(terrain_path):
 		ground_terrain = _make_layer_sprite("GroundTerrainLayer", terrain_path)
 		ground_terrain.z_index = 1
 		add_child(ground_terrain)
-	_load_interior_walk_cells(cfg)
+	if not preview_only:
+		_load_interior_walk_cells(cfg)
+
+
+func _build_footprint_ground_face() -> void:
+	ground_face = Sprite2D.new()
+	ground_face.name = "BuildingFootprintGround"
+	ground_face.texture = _footprint_ground_texture()
+	ground_face.centered = false
+	ground_face.position = Vector2.ZERO
+	ground_face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ground_face.z_index = -1
+	ground_face.set_meta("building_footprint_fill", true)
+	add_child(ground_face)
+
+
+func _footprint_ground_texture() -> Texture2D:
+	if _footprint_ground_texture_cache.has(footprint):
+		return _footprint_ground_texture_cache[footprint] as Texture2D
+	var tile_texture := load(FOOTPRINT_GROUND_TILE_PATH) as Texture2D
+	var source_image: Image = null
+	if tile_texture != null:
+		source_image = tile_texture.get_image()
+	if source_image == null:
+		source_image = Image.create(
+			CELL,
+			CELL,
+			false,
+			Image.FORMAT_RGBA8)
+		source_image.fill(Color("#b8894c"))
+	elif source_image.is_compressed():
+		source_image.decompress()
+	var result := Image.create(
+		footprint.x * CELL,
+		footprint.y * CELL,
+		false,
+		Image.FORMAT_RGBA8)
+	for y in range(footprint.y):
+		for x in range(footprint.x):
+			result.blit_rect(
+				source_image,
+				Rect2i(0, 0, CELL, CELL),
+				Vector2i(x * CELL, y * CELL))
+	var composite := ImageTexture.create_from_image(result)
+	_footprint_ground_texture_cache[footprint] = composite
+	return composite
 
 
 func _make_layer_sprite(node_name: String, texture_path: String) -> Sprite2D:
@@ -508,6 +571,25 @@ func _load_interior_walk_cells(cfg: Dictionary) -> void:
 	var mask_path := str(cfg.get("walk_mask", ""))
 	if mask_path == "" or not ResourceLoader.exists(mask_path):
 		return
+	var cache_key := "%s|%d,%d|%d,%d" % [
+		mask_path,
+		layer_origin.x,
+		layer_origin.y,
+		footprint.x,
+		footprint.y,
+	]
+	var cached_value: Variant = _interior_nav_cache.get(cache_key, null)
+	if cached_value is Dictionary:
+		var cached: Dictionary = cached_value
+		interior_walk_image = cached.get("image") as Image
+		for cell_value in cached.get("walk_cells", []):
+			interior_walk_cells.append(cell_value)
+		for cell_value in cached.get("interaction_cells", []):
+			interior_interaction_cells.append(cell_value)
+		interior_roam_grid = cached.get("roam_grid", {})
+		for cell_value in cached.get("roam_grid_cells", []):
+			interior_roam_grid_cells.append(cell_value)
+		return
 	var texture: Texture2D = load(mask_path)
 	if texture == null:
 		return
@@ -540,6 +622,17 @@ func _load_interior_walk_cells(cfg: Dictionary) -> void:
 			if interaction_samples >= required:
 				interior_interaction_cells.append(Vector2i(cx, cy))
 	_build_interior_roam_grid(image)
+	_interior_nav_cache[cache_key] = {
+		"image": image,
+		"walk_cells": interior_walk_cells.duplicate(),
+		"interaction_cells": interior_interaction_cells.duplicate(),
+		"roam_grid": interior_roam_grid,
+		"roam_grid_cells": interior_roam_grid_cells.duplicate(),
+	}
+
+
+static func debug_interior_nav_cache_size() -> int:
+	return _interior_nav_cache.size()
 
 
 func _mask_color_matches(color: Color, target: Color) -> bool:
@@ -1551,6 +1644,16 @@ func _apply_view_mode_visibility() -> void:
 		roof_sort_proxy.visible = _render_chunk_visible and show_roof_layer
 	if interior:
 		interior.visible = _render_chunk_visible and show_interior_layer
+	if wall_texture:
+		wall_texture.visible = _render_chunk_visible and show_roof_layer
+	if roof_texture:
+		roof_texture.visible = _render_chunk_visible and show_roof_layer
+	if window_leak_root:
+		window_leak_root.visible = _render_chunk_visible \
+			and show_roof_layer
+	if roof_light_root:
+		roof_light_root.visible = _render_chunk_visible \
+			and show_roof_layer
 	if bool(data.get("always_visible", false)):
 		if ground_face:
 			ground_face.visible = false

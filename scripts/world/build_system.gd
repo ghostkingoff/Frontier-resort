@@ -11,7 +11,13 @@ var paint_kind := ""
 var demolish_mode := false
 var valid := false
 
-var _ghost: Sprite2D
+var _ghost: Node2D
+var _ghost_content: Node2D
+var _ghost_outline: Line2D
+var _preview_building: Building
+var _water_bed_preview: TileMapLayer
+var _water_surface_preview: TileMapLayer
+var _water_preview_cell := Vector2i(-9999, -9999)
 var _marker: ColorRect
 var _marker_label: Label
 var _footprint := Vector2i(4, 4)
@@ -66,16 +72,27 @@ func cancel() -> void:
 	selected_id = ""
 	paint_kind = ""
 	demolish_mode = false
+	valid = false
 	_demolish_drag_cell = Vector2i(-9999, -9999)
-	if _ghost:
-		_ghost.queue_free()
-		_ghost = null
+	_clear_ghost()
 	if _marker:
 		_marker.visible = false
 	if _marker_label:
 		_marker_label.visible = false
 	set_process(false)
 	selection_changed.emit("")
+
+
+func _clear_ghost() -> void:
+	if _ghost != null and is_instance_valid(_ghost):
+		_ghost.queue_free()
+	_ghost = null
+	_ghost_content = null
+	_ghost_outline = null
+	_preview_building = null
+	_water_bed_preview = null
+	_water_surface_preview = null
+	_water_preview_cell = Vector2i(-9999, -9999)
 
 
 func _ensure_marker() -> void:
@@ -93,52 +110,128 @@ func _ensure_marker() -> void:
 
 
 func _build_ghost(data: Dictionary) -> void:
-	var cfg: Dictionary = data.get("sprite", {})
-	var layered_cfg: Dictionary = data.get("sprite_layers", {})
-	if not layered_cfg.is_empty():
-		var origin_arr: Array = layered_cfg.get("origin", [0, 0])
-		var ghost_path := str(layered_cfg.get(
-			"roof",
-			layered_cfg.get(
-				"ground",
-				layered_cfg.get("wall", ""))))
-		_ghost = Sprite2D.new()
-		if ghost_path != "" and ResourceLoader.exists(ghost_path):
-			_ghost.texture = load(ghost_path)
-		_ghost.centered = false
-		_ghost.offset = -Vector2(int(origin_arr[0]), int(origin_arr[1]))
-		_ghost.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		_ghost.modulate = Color(1, 1, 1, 0.65)
-		add_child(_ghost)
-		return
-	var rect_arr: Array = cfg.get("rect", [0, 0, 64, 64])
-	var rect := Rect2(rect_arr[0], rect_arr[1], rect_arr[2], rect_arr[3])
-	_ghost = Sprite2D.new()
-	_ghost.texture = load(str(cfg.get("atlas", "")))
-	_ghost.region_enabled = true
-	_ghost.region_rect = rect
-	_ghost.centered = false
-	_ghost.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_ghost.modulate = Color(1, 1, 1, 0.65)
-	_ghost.scale = Vector2(
-		float(_footprint.x * 32) / maxf(rect.size.x, 1.0),
-		float(_footprint.y * 32) / maxf(rect.size.y, 1.0))
+	_create_ghost_root("BuildingPreview")
+	_preview_building = Building.new()
+	_preview_building.name = "BuildingVisualPreview"
+	_ghost_content.add_child(_preview_building)
+	_preview_building.setup(data, _cell, world, true)
+	_preview_building.position = Vector2.ZERO
+	_preview_building.z_index = 0
+	_preview_building.set_process(false)
+	if _preview_building.ground_face != null:
+		_preview_building.ground_face.z_index = -3
+	if _preview_building.ground_terrain != null:
+		_preview_building.ground_terrain.z_index = -2
+	if _preview_building.interior != null:
+		_preview_building.interior.z_index = -1
+	if _preview_building.roof_root != null:
+		_preview_building.roof_root.z_index = 0
+	_update_building_preview_layers()
+	_add_ghost_outline()
+	_update_ghost_visual_state()
+
+
+func _create_ghost_root(node_name: String) -> void:
+	_ghost = Node2D.new()
+	_ghost.name = node_name
+	_ghost_content = Node2D.new()
+	_ghost_content.name = "PreviewContent"
+	_ghost.add_child(_ghost_content)
 	add_child(_ghost)
+
+
+func _add_ghost_outline() -> void:
+	if _ghost == null:
+		return
+	_ghost_outline = Line2D.new()
+	_ghost_outline.name = "FootprintOutline"
+	_ghost_outline.width = 2.0
+	_ghost_outline.z_index = 4
+	var size := Vector2(
+		_footprint.x * World.CELL,
+		_footprint.y * World.CELL)
+	if is_painting():
+		size = Vector2(World.CELL, World.CELL)
+	_ghost_outline.points = PackedVector2Array([
+		Vector2.ZERO,
+		Vector2(size.x, 0.0),
+		size,
+		Vector2(0.0, size.y),
+		Vector2.ZERO,
+	])
+	_ghost.add_child(_ghost_outline)
 
 
 func _build_ground_ghost(kind: String) -> void:
+	if kind == World.GROUND_WATER:
+		_build_water_ghost()
+		return
 	var tile_cfg := DataRegistry.ground_tile_config(kind)
 	var coords: Array = tile_cfg.get("coords", [3, 3])
-	_ghost = Sprite2D.new()
-	_ghost.texture = load(str(tile_cfg.get(
+	_create_ghost_root("GroundPaintPreview")
+	var preview := Sprite2D.new()
+	preview.name = "GroundTilePreview"
+	preview.texture = load(str(tile_cfg.get(
 		"atlas", "res://art/generated/field_2x.png")))
-	_ghost.region_enabled = true
-	_ghost.region_rect = Rect2(int(coords[0]) * 32, int(coords[1]) * 32, 32, 32)
-	_ghost.centered = false
-	_ghost.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_ghost.modulate = Color(0.36, 0.56, 1.0, 0.72) \
-		if kind == World.GROUND_WATER else Color(1, 1, 1, 0.6)
-	add_child(_ghost)
+	preview.region_enabled = true
+	preview.region_rect = Rect2(int(coords[0]) * 32, int(coords[1]) * 32, 32, 32)
+	preview.centered = false
+	preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_ghost_content.add_child(preview)
+	_add_ghost_outline()
+	_update_ghost_visual_state()
+
+
+func _build_water_ghost() -> void:
+	_create_ghost_root("WaterChannelPreview")
+	_water_bed_preview = TileMapLayer.new()
+	_water_bed_preview.name = "WaterBedPreview"
+	_water_bed_preview.tile_set = world.water_overlay.tile_set
+	_water_bed_preview.material = world.water_overlay.material
+	_water_bed_preview.position = Vector2(-World.CELL * 0.5, -World.CELL * 0.5)
+	_water_bed_preview.z_index = -1
+	_water_bed_preview.collision_enabled = false
+	_ghost_content.add_child(_water_bed_preview)
+	_water_surface_preview = TileMapLayer.new()
+	_water_surface_preview.name = "WaterSurfacePreview"
+	_water_surface_preview.tile_set = world.water_surface_overlay.tile_set
+	_water_surface_preview.material = world.water_surface_overlay.material
+	_water_surface_preview.position = Vector2(
+		-World.CELL * 0.5,
+		-World.CELL * 0.5)
+	_water_surface_preview.z_index = 0
+	_water_surface_preview.collision_enabled = false
+	_ghost_content.add_child(_water_surface_preview)
+	_add_ghost_outline()
+	_update_ghost_visual_state()
+
+
+func _refresh_water_preview_shape(cell: Vector2i) -> void:
+	if _water_bed_preview == null or _water_surface_preview == null:
+		return
+	if cell == _water_preview_cell:
+		return
+	_water_preview_cell = cell
+	_water_bed_preview.clear()
+	_water_surface_preview.clear()
+	for dy in range(0, 2):
+		for dx in range(0, 2):
+			var tile := cell + Vector2i(dx, dy)
+			var tile_index: int = world.water_overlay_tile_index(tile, cell)
+			if tile_index < 0:
+				continue
+			var local_cell := tile - cell
+			var atlas_coords := Vector2i(
+				tile_index % 4,
+				int(tile_index / 4))
+			_water_bed_preview.set_cell(
+				local_cell,
+				World.WATER_OVERLAY_SOURCE_ID,
+				atlas_coords)
+			_water_surface_preview.set_cell(
+				local_cell,
+				World.WATER_OVERLAY_SOURCE_ID,
+				atlas_coords)
 
 
 func ground_cost(kind: String) -> int:
@@ -167,18 +260,39 @@ func _process(_delta: float) -> void:
 		valid = world.can_paint_ground(_cell, paint_kind) \
 			and GameState.can_afford(ground_cost(paint_kind))
 		if paint_kind == World.GROUND_WATER:
-			_ghost.modulate = Color(0.38, 0.62, 1.0, 0.72) \
-				if valid else Color(1.0, 0.5, 0.5, 0.5)
-		else:
-			_ghost.modulate = Color(0.6, 1.0, 0.6, 0.55) \
-				if valid else Color(1.0, 0.5, 0.5, 0.5)
+			_refresh_water_preview_shape(_cell)
+		_update_ghost_visual_state()
 		if valid and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			_paint_cell(_cell)
 		return
 	_cell = hover - _footprint / 2
 	_ghost.position = world.cell_to_world(_cell)
 	valid = world.can_place(_cell, _footprint) and GameState.can_afford(_cost())
-	_ghost.modulate = Color(0.55, 1.0, 0.55, 0.7) if valid else Color(1.0, 0.45, 0.45, 0.7)
+	_update_building_preview_layers()
+	_update_ghost_visual_state()
+
+
+func _update_building_preview_layers() -> void:
+	if _preview_building == null or _ghost == null:
+		return
+	_preview_building.apply_view_mode(int(world.view_mode))
+
+
+func _update_ghost_visual_state() -> void:
+	if _ghost_content == null or _ghost_outline == null:
+		return
+	if is_painting():
+		if paint_kind == World.GROUND_WATER:
+			_ghost_content.modulate = Color(1.0, 1.0, 1.0, 0.82) \
+				if valid else Color(1.0, 0.58, 0.58, 0.52)
+		else:
+			_ghost_content.modulate = Color(0.6, 1.0, 0.6, 0.55) \
+				if valid else Color(1.0, 0.5, 0.5, 0.5)
+	else:
+		_ghost_content.modulate = Color(1.0, 1.0, 1.0, 0.82) \
+			if valid else Color(1.0, 0.8, 0.8, 0.58)
+	_ghost_outline.default_color = Color(0.35, 1.0, 0.48, 0.9) \
+		if valid else Color(1.0, 0.3, 0.3, 0.95)
 
 
 func _cost() -> int:

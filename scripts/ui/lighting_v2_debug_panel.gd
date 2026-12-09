@@ -16,6 +16,7 @@ const LIGHTING_PREVIEW_PHASES := [
 	{"phase": "dusk", "label": "暮色蓝调"},
 	{"phase": "night", "label": "深夜"},
 ]
+const MOON_AUTO_OPTION_ID := -1000
 
 var panel: PanelContainer
 var blocker: ColorRect
@@ -24,7 +25,12 @@ var scroll: ScrollContainer
 var status_label: Label
 var weather_status_label: Label
 var cloud_event_status_label: Label
+var wind_level_option: OptionButton
+var wind_status_label: Label
 var day_spin: SpinBox
+var moon_phase_option: OptionButton
+var moon_phase_status_label: Label
+var moon_preview_button: Button
 var cloud_duration_spin: SpinBox
 var rain_duration_spin: SpinBox
 var fog_duration_spin: SpinBox
@@ -161,6 +167,8 @@ func _build_panel() -> void:
 
 	_add_day_section()
 	content.add_child(HSeparator.new())
+	_add_moon_phase_section()
+	content.add_child(HSeparator.new())
 	_add_weather_section()
 	content.add_child(HSeparator.new())
 	_add_cloud_section()
@@ -207,6 +215,138 @@ func _add_day_section() -> void:
 	row.add_child(apply_button)
 
 
+func _add_moon_phase_section() -> void:
+	_add_section_title("月光与月相")
+	var hint := Label.new()
+	hint.text = (
+		"月相覆盖只影响本次运行的月光，不修改日期、季节或天气。"
+		+ "“清空天气并定位”会清除当前雨雾云雪，再跳到该月相在今晚最适合观察的时段。"
+	)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.modulate = Color(0.76, 0.84, 0.93, 1.0)
+	hint.add_theme_font_size_override("font_size", 15)
+	content.add_child(hint)
+	if spring_lighting == null or spring_lighting.moon_cycle == null:
+		var missing := Label.new()
+		missing.text = "未找到月光系统，月相调节不可用。"
+		missing.modulate = Color(1.0, 0.55, 0.45, 1.0)
+		missing.add_theme_font_size_override("font_size", 16)
+		content.add_child(missing)
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	content.add_child(row)
+	var label := Label.new()
+	label.text = "当前视觉月相"
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_font_size_override("font_size", 17)
+	row.add_child(label)
+	moon_phase_option = OptionButton.new()
+	moon_phase_option.custom_minimum_size = Vector2(210.0, 0.0)
+	moon_phase_option.add_item("按日期自动", MOON_AUTO_OPTION_ID)
+	var phases: Array = spring_lighting.moon_cycle.phases
+	for index in range(phases.size()):
+		var phase: Dictionary = phases[index]
+		moon_phase_option.add_item(
+			str(phase.get("name", "月相 %d" % index)),
+			index)
+	moon_phase_option.item_selected.connect(_on_moon_phase_selected)
+	row.add_child(moon_phase_option)
+	moon_preview_button = Button.new()
+	moon_preview_button.text = "清空天气并定位"
+	moon_preview_button.pressed.connect(_on_moon_preview_pressed)
+	row.add_child(moon_preview_button)
+	moon_phase_status_label = Label.new()
+	moon_phase_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	moon_phase_status_label.add_theme_font_size_override("font_size", 16)
+	content.add_child(moon_phase_status_label)
+	_refresh_moon_phase_controls()
+
+
+func _on_moon_phase_selected(index: int) -> void:
+	if spring_lighting == null or moon_phase_option == null:
+		return
+	var option_id := moon_phase_option.get_item_id(index)
+	spring_lighting.set_moon_phase_override(
+		-1 if option_id == MOON_AUTO_OPTION_ID else option_id)
+	_refresh_moon_phase_controls()
+	_refresh_moon_phase_status()
+
+
+func _on_moon_preview_pressed() -> void:
+	if spring_lighting == null:
+		return
+	WorldWeather.clear_weather_events()
+	var phase_index := spring_lighting.current_moon_phase_index()
+	_set_preview_hour(
+		spring_lighting.moon_preview_hour_for_phase_index(phase_index),
+		false)
+
+
+func _refresh_moon_phase_controls() -> void:
+	if moon_phase_option == null or spring_lighting == null:
+		return
+	var target_id := spring_lighting.moon_phase_override_index \
+		if spring_lighting.moon_phase_override_index >= 0 \
+		else MOON_AUTO_OPTION_ID
+	moon_phase_option.set_block_signals(true)
+	for index in range(moon_phase_option.item_count):
+		if moon_phase_option.get_item_id(index) == target_id:
+			moon_phase_option.select(index)
+			break
+	moon_phase_option.set_block_signals(false)
+	if moon_preview_button != null:
+		moon_preview_button.text = "清空天气并定位 · %s" \
+			% _format_preview_hour(
+				spring_lighting.moon_preview_hour_for_phase_index(
+					spring_lighting.current_moon_phase_index()))
+
+
+func _refresh_moon_phase_status() -> void:
+	if moon_phase_status_label == null or spring_lighting == null:
+		return
+	var state: Dictionary = spring_lighting.moon_visual_state_snapshot()
+	if state.is_empty():
+		moon_phase_status_label.text = "月光状态：不可用"
+		return
+	var blocker_id := str(state.get("moon_weather_blocker", ""))
+	var blocker_names := {
+		"cloud": "云",
+		"fog": "雾",
+		"rain": "雨",
+		"snow": "雪",
+	}
+	var active_text := ""
+	if blocker_id != "":
+		active_text = "天气阻断：%s" % str(blocker_names.get(
+			blocker_id,
+			blocker_id))
+	elif float(state.get("sun_energy", 0.0)) > 0.0001:
+		active_text = "太阳尚未落下"
+	elif float(state.get("moon_altitude_deg", 0.0)) <= 0.0:
+		active_text = "月亮在地平线下"
+	elif float(state.get("moon_energy", 0.0)) <= 0.0001:
+		active_text = "该月相没有方向月光"
+	else:
+		active_text = "月光显示中"
+	var override_index := int(state.get(
+		"moon_phase_override_index",
+		-1))
+	moon_phase_status_label.text = (
+		"月相：%s%s · 照亮 %.0f%% ｜ %s\n"
+		+ "月出 %s · 月落 %s ｜ 高度 %.1f° ｜ 月光 %.0f%%"
+	) % [
+		str(state.get("moon_phase_name", "未知")),
+		"" if override_index < 0 else "（调试覆盖）",
+		float(state.get("moon_illumination", 0.0)) * 100.0,
+		active_text,
+		_format_preview_hour(float(state.get("moonrise_hour", 0.0))),
+		_format_preview_hour(float(state.get("moonset_hour", 0.0))),
+		float(state.get("moon_altitude_deg", 0.0)),
+		float(state.get("moon_energy", 0.0)) * 100.0,
+	]
+
+
 func _add_weather_section() -> void:
 	_add_section_title("天气与能见度")
 	var rollback_hint := Label.new()
@@ -219,6 +359,7 @@ func _add_weather_section() -> void:
 	weather_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	weather_status_label.add_theme_font_size_override("font_size", 17)
 	content.add_child(weather_status_label)
+	_add_wind_controls()
 	_add_force_control("today_rain", "今日自动雨事件")
 	_add_force_control("yesterday_rain", "昨日降雨（独立记录）")
 	_add_force_control("fog", "今日自动雾事件")
@@ -248,6 +389,56 @@ func _add_weather_section() -> void:
 			_on_lighting_preview_phase.bind(str(preview["phase"])))
 		lighting_row.add_child(button)
 		lighting_preview_buttons.append(button)
+
+
+func _add_wind_controls() -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	content.add_child(row)
+	var label := Label.new()
+	label.text = "全局风力"
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_font_size_override("font_size", 17)
+	row.add_child(label)
+	wind_level_option = OptionButton.new()
+	for level in range(WindField.LEVEL_COUNT):
+		var percent := roundi(
+			float(level) / float(WindField.LEVEL_COUNT - 1) * 100.0)
+		wind_level_option.add_item("%d%%" % percent, level)
+	wind_level_option.select(WindField.level_index)
+	wind_level_option.custom_minimum_size = Vector2(120.0, 0.0)
+	wind_level_option.item_selected.connect(_on_wind_level_selected)
+	row.add_child(wind_level_option)
+	wind_status_label = Label.new()
+	wind_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	wind_status_label.add_theme_font_size_override("font_size", 16)
+	content.add_child(wind_status_label)
+	_refresh_wind_status()
+
+
+func _on_wind_level_selected(index: int) -> void:
+	WindField.set_level(index)
+	_refresh_wind_status()
+
+
+func _refresh_wind_status() -> void:
+	if wind_status_label == null:
+		return
+	if wind_level_option != null \
+			and wind_level_option.selected != WindField.level_index:
+		wind_level_option.select(WindField.level_index)
+	var state := WindField.snapshot()
+	wind_status_label.text = (
+		"基础 %d%% 档%s" % [
+			roundi(float(state.get("normalized", 0.0)) * 100.0),
+			"（当天手动）" if bool(state.get("manual_override", false)) else "",
+		]
+		+ " ｜ 有效 %.1f 级 / %.1f m/s" % [
+			float(state.get("effective_force", 0.0)),
+			float(state.get("effective_speed_mps", 0.0)),
+		]
+		+ " ｜ 天气 %s" % str(state.get("weather_kind", "sunny"))
+	)
 
 
 func _add_weather_event_controls(
@@ -1094,8 +1285,10 @@ func _on_lighting_preview_phase(phase: String) -> void:
 
 
 func _set_preview_hour(hour: float, auto_play: bool) -> void:
+	var target_hour := hour if hour >= GameClock.DAY_START_HOUR \
+		else hour + 24.0
 	GameClock.progress = clampf(
-		(hour - GameClock.DAY_START_HOUR) / 24.0,
+		(target_hour - GameClock.DAY_START_HOUR) / 24.0,
 		0.0,
 		1.0)
 	GameClock.phase = GameClock.Phase.RUNNING
@@ -1165,6 +1358,7 @@ func _apply_game_day(value: float) -> void:
 
 func _refresh_all() -> void:
 	_refresh_day_control()
+	_refresh_moon_phase_controls()
 	_refresh_force_controls()
 	_refresh_multiplier_controls()
 	_refresh_cloud_shadow_tuning_controls()
@@ -1217,6 +1411,7 @@ func _refresh_dynamic_labels() -> void:
 	if status_label == null:
 		return
 	_refresh_lighting_preview_labels()
+	_refresh_moon_phase_status()
 	var lighting_text := ""
 	var spring := get_parent().get_node_or_null("SpringWorldLighting")
 	if spring != null:
@@ -1354,7 +1549,7 @@ func _refresh_weather_status() -> void:
 		return
 	weather_status_label.text = (
 		"今日自动事件：雨 %s ｜ 雾 %s ｜ 云 %s ｜ 雪 %s\n"
-		+ "昨日降雨记录：%s ｜ 四种事件可同时在任意时段出现"
+		+ "昨日降雨记录：%s ｜ 自动计划受季节窗口与天气互斥约束"
 	) % [
 		"是" if WorldWeather.today_rain else "否",
 		"是" if WorldWeather.fog_event else "否",
@@ -1362,12 +1557,37 @@ func _refresh_weather_status() -> void:
 		"是" if WorldWeather.snow_event else "否",
 		"是" if WorldWeather.yesterday_rain else "否",
 	]
+	var scheduled: Dictionary = WorldWeather.get_scheduled_weather_events()
+	var plan_parts: Array[String] = []
+	for type_id in ["cloud", "rain", "fog", "snow"]:
+		if not scheduled.has(type_id):
+			continue
+		var entry: Dictionary = scheduled[type_id]
+		var spec := WorldWeather.weather_event_spec(
+			str(type_id),
+			str(entry.get("size", "small")))
+		var current_hour := 6.0 + float(entry.get(
+			"start_progress",
+			0.0)) * 24.0
+		var normalized_hour := fmod(current_hour, 24.0)
+		var hour_int := int(normalized_hour)
+		var minute_int := int(round(
+			(normalized_hour - float(hour_int)) * 60.0)) % 60
+		plan_parts.append("%s%s %02d:%02d" % [
+			str(spec.get("type_name", type_id)),
+			str(spec.get("size_name", "")),
+			hour_int,
+			minute_int,
+		])
+	weather_status_label.text += "\n今日自动计划：%s" % (
+		"、".join(plan_parts) if not plan_parts.is_empty() else "无")
 	if rain_event_status_label != null:
 		rain_event_status_label.text = _weather_event_status_text("rain", "雨")
 	if fog_event_status_label != null:
 		fog_event_status_label.text = _weather_event_status_text("fog", "雾")
 	if snow_event_status_label != null:
 		snow_event_status_label.text = _weather_event_status_text("snow", "雪")
+	_refresh_wind_status()
 
 
 func _refresh_cloud_status() -> void:
@@ -1432,6 +1652,7 @@ func _on_reset_all() -> void:
 		spring_lighting._reset_cloud_shadow_tuning()
 		spring_lighting._reset_lighting_tuning()
 		spring_lighting.reset_player_surface_map_disables()
+		spring_lighting.set_moon_phase_override(-1)
 	_refresh_all()
 
 

@@ -2,9 +2,11 @@ shader_type canvas_item;
 render_mode unshaded;
 
 #include "res://shaders/lighting_v2/ground_projection.gdshaderinc"
+#include "res://shaders/lighting_v2/cloud_shadow.gdshaderinc"
 #include "res://shaders/lighting_v2/rain_ground.gdshaderinc"
 #include "res://shaders/lighting_v2/snow_cover.gdshaderinc"
 #include "res://shaders/lighting_v2/world_lamp_lighting.gdshaderinc"
+#include "res://shaders/lighting_v2/sky_reflection.gdshaderinc"
 
 uniform sampler2D normal_texture : filter_linear, repeat_disable;
 uniform sampler2D specular_texture : filter_linear, repeat_disable;
@@ -12,16 +14,6 @@ uniform sampler2D occlusion_texture : filter_linear, repeat_disable;
 uniform sampler2D sun_shadow_texture : filter_linear, repeat_disable;
 uniform sampler2D detail_sun_shadow_texture : filter_linear, repeat_disable;
 uniform sampler2D player_sun_shadow_texture : filter_linear, repeat_disable;
-uniform sampler2D cloud_shadow_noise_texture : filter_linear, repeat_enable;
-uniform float cloud_shadow_direct_strength : hint_range(0.0, 1.0) = 0.0;
-uniform float cloud_shadow_ambient_strength : hint_range(0.0, 1.0) = 0.0;
-uniform float cloud_shadow_coverage : hint_range(0.0, 1.0) = 0.0;
-uniform float cloud_shadow_softness : hint_range(0.001, 0.5) = 0.14;
-uniform float cloud_shadow_world_scale = 900.0;
-uniform float cloud_shadow_y_compression : hint_range(1.0, 2.5) = 1.414214;
-uniform vec2 cloud_shadow_offset_px = vec2(0.0);
-uniform float cloud_hole_size = 1.4;
-uniform float cloud_hole_amount : hint_range(0.0, 1.0) = 0.55;
 uniform sampler2D grass_noise_shadow_texture : filter_linear, repeat_enable;
 uniform float grass_noise_shadow_strength : hint_range(0.0, 0.6) = 0.0;
 uniform float grass_noise_shadow_time = 0.0;
@@ -32,7 +24,8 @@ uniform vec2 grass_noise_shadow_drift_px = vec2(1.2, 0.4);
 uniform float grass_noise_shadow_threshold : hint_range(0.0, 1.0) = 0.40;
 uniform float grass_noise_shadow_softness : hint_range(0.01, 0.5) = 0.26;
 uniform sampler2D buildable_water_field_texture : filter_nearest, repeat_disable;
-uniform sampler2D buildable_water_highlight_texture : filter_linear, repeat_disable;
+uniform sampler2D buildable_water_highlight_texture : filter_linear, repeat_enable;
+uniform sampler2D buildable_water_highlight_mask_texture : filter_linear, repeat_enable;
 uniform sampler2D buildable_water_reflection_noise_texture : filter_linear, repeat_enable;
 uniform sampler2D buildable_water_fill_mask_texture : filter_nearest, repeat_disable;
 uniform sampler2D buildable_water_static_ice_texture : filter_nearest, repeat_enable;
@@ -56,6 +49,7 @@ uniform float buildable_water_highlight_fine_radius_px = 145.0;
 uniform float buildable_water_reflection_radius_px = 640.0;
 uniform vec2 buildable_water_highlight_frame_grid = vec2(4.0, 4.0);
 uniform float buildable_water_highlight_morph_rate = 10.0;
+uniform float buildable_water_highlight_static : hint_range(0.0, 1.0) = 0.0;
 
 uniform vec3 sun_direction = vec3(0.0, 0.6, 0.8);
 uniform vec3 sun_screen_direction = vec3(0.0, 0.0, 1.0);
@@ -91,12 +85,6 @@ void vertex() {
 }
 
 vec2 _grass_shadow_rotate(vec2 value, float angle) {
-	float sine = sin(angle);
-	float cosine = cos(angle);
-	return mat2(vec2(cosine, -sine), vec2(sine, cosine)) * value;
-}
-
-vec2 _cloud_shadow_rotate(vec2 value, float angle) {
 	float sine = sin(angle);
 	float cosine = cos(angle);
 	return mat2(vec2(cosine, -sine), vec2(sine, cosine)) * value;
@@ -187,13 +175,17 @@ vec4 buildable_deep_puddle_water_surface(
 		sky_color * 0.68
 			+ sun_color * sun_energy * 0.22)
 		* wave_glint * buildable_water_wave_strength * wave_mix;
-	surface_lit += (
+	vec3 highlight_color = (
 		sky_color * 0.32
 			+ sun_color * 0.68)
 		* fade_energy;
+	surface_lit += highlight_color;
 	vec3 reflected_surface = surface_lit * 0.16
 		+ reflection_color
 			* mix(0.35, 0.85, deep_mask)
+			* water_brightness
+		+ highlight_color
+			* mix(0.72, 1.10, deep_mask)
 			* water_brightness;
 	float reflection_weight = reflection_strength
 		* mix(0.25, 0.92, clamp(reflection_mask, 0.0, 1.0));
@@ -238,6 +230,12 @@ void fragment() {
 		snow_surface_scale,
 		snow_surface_top_gate_strength,
 		base.a);
+	float snow_priority_mask = snow_cover_mask(
+		snow_sample_position,
+		normal,
+		snow_surface_scale,
+		snow_surface_top_gate_strength)
+		* step(0.5, clamp(base.a, 0.0, 1.0));
 	float macro_variation = sin(v_world_position.x * 0.019)
 		+ sin(v_world_position.y * 0.027 + 1.7)
 		+ sin((v_world_position.x + v_world_position.y) * 0.011);
@@ -245,7 +243,9 @@ void fragment() {
 
 	float ao = texture(occlusion_texture, UV).r;
 	float gloss = texture(specular_texture, UV).r;
-	vec3 rain_puddle_fields = rain_puddle_masks(v_world_position);
+	float exposed_ground = 1.0 - snow_priority_mask;
+	vec3 rain_puddle_fields = rain_puddle_masks(v_world_position)
+		* exposed_ground;
 	float rain_puddle = rain_puddle_fields.x;
 	float rain_inner = rain_puddle_fields.y;
 	float rain_reflection_value = rain_puddle_fields.z;
@@ -265,60 +265,143 @@ void fragment() {
 	vec2 reflection_flow_scroll = shared_water_flow
 		* buildable_water_time_seconds
 		* vec2(0.014, 0.009);
-	vec2 reflection_noise_uv = buildable_water_noise_uv(
-		v_world_position / buildable_water_reflection_radius_px
-			- reflection_flow_scroll);
-	int frame_count = int(max(
-		buildable_water_highlight_frame_grid.x
-			* buildable_water_highlight_frame_grid.y,
-		1.0));
-	int frame_a = 0;
-	int frame_b = frame_count / 2;
-	float morph_phase = buildable_water_time_seconds
-		* buildable_water_highlight_morph_rate * 0.11
-		+ v_world_position.x * 0.00031
-		+ v_world_position.y * 0.00023;
-	float morph_blend = 0.5 + 0.5 * sin(morph_phase);
-	vec4 shared_wave_sample = mix(
-		buildable_water_highlight_frame_at(
-			highlight_uv,
-			frame_a),
-		buildable_water_highlight_frame_at(
-			highlight_uv,
-			frame_b),
-		morph_blend);
-	float shared_fine_wave = mix(
-		shared_wave_sample.b,
-		mix(
+	vec2 reflection_noise_uv;
+	vec4 shared_wave_sample;
+	float shared_fine_wave;
+	float highlight_fade;
+	if (buildable_water_highlight_static > 0.5) {
+		vec2 ice_size = vec2(textureSize(
+			buildable_water_highlight_texture,
+			0));
+		vec2 static_uv = v_world_position
+			/ max(ice_size * 0.58, vec2(1.0));
+		static_uv.y /= max(
+			buildable_water_static_ice_y_compression,
+			0.001);
+		vec2 broad_uv = static_uv
+			+ highlight_flow_scroll * 0.18;
+		reflection_noise_uv = broad_uv;
+		vec2 fine_uv = static_uv * 1.37
+			+ vec2(-shared_water_flow.y, shared_water_flow.x)
+				* buildable_water_time_seconds * 0.004
+			+ vec2(0.19, 0.37);
+		vec2 fade_uv = static_uv * 0.73
+			+ vec2(
+				buildable_water_time_seconds * 0.003,
+				-buildable_water_time_seconds * 0.002);
+		float broad_luma = dot(
+			texture(
+				buildable_water_highlight_texture,
+				broad_uv).rgb,
+			vec3(0.2126, 0.7152, 0.0722));
+		float fine_luma = dot(
+			texture(
+				buildable_water_highlight_texture,
+				fine_uv).rgb,
+			vec3(0.2126, 0.7152, 0.0722));
+		float fade_luma = dot(
+			texture(
+				buildable_water_highlight_texture,
+				fade_uv).rgb,
+			vec3(0.2126, 0.7152, 0.0722));
+		float broad_crack = smoothstep(0.30, 0.76, broad_luma);
+		float fine_crack = smoothstep(0.34, 0.84, fine_luma);
+		float fade_field = smoothstep(0.26, 0.72, fade_luma);
+		shared_wave_sample = vec4(
+			broad_crack,
+			max(broad_crack, fine_crack * 0.82),
+			fine_crack,
+			fade_field);
+		shared_fine_wave = fine_crack;
+		float fade_clock = buildable_water_time_seconds
+			* mix(0.85, 1.75, fine_crack)
+			+ fade_field * TAU;
+		float fade_wave = 0.5 + 0.5 * sin(fade_clock);
+		vec2 highlight_direction = shared_water_flow;
+		vec2 highlight_world_drift = highlight_direction
+			* buildable_water_time_seconds
+			* vec2(0.028, 0.018)
+			* 0.18
+			* buildable_water_highlight_radius_px;
+		vec2 mask_direction = vec2(
+			-highlight_direction.y,
+			highlight_direction.x);
+		vec2 mask_drift_world = mask_direction
+			* length(highlight_world_drift);
+		vec2 mask_uv = buildable_water_noise_uv(
+			(v_world_position + mask_drift_world)
+				/ max(
+					buildable_water_highlight_radius_px * 1.18 * 10.0,
+					1.0));
+		vec3 mask_rgb = texture(
+			buildable_water_highlight_mask_texture,
+			mask_uv).rgb;
+		float mask_value = dot(
+			mask_rgb,
+			vec3(0.2126, 0.7152, 0.0722));
+		float mask_gate = mix(
+			0.0,
+			1.0,
+			smoothstep(0.30, 0.70, mask_value));
+		highlight_fade = max(broad_crack, fine_crack * 0.78)
+			* mix(0.55, 1.0, smoothstep(0.0, 1.0, fade_wave))
+			* mask_gate;
+	} else {
+		reflection_noise_uv = buildable_water_noise_uv(
+			v_world_position / buildable_water_reflection_radius_px
+				- reflection_flow_scroll);
+		int frame_count = int(max(
+			buildable_water_highlight_frame_grid.x
+				* buildable_water_highlight_frame_grid.y,
+			1.0));
+		int frame_a = 0;
+		int frame_b = frame_count / 2;
+		float morph_phase = buildable_water_time_seconds
+			* buildable_water_highlight_morph_rate * 0.11
+			+ v_world_position.x * 0.00031
+			+ v_world_position.y * 0.00023;
+		float morph_blend = 0.5 + 0.5 * sin(morph_phase);
+		shared_wave_sample = mix(
 			buildable_water_highlight_frame_at(
-				highlight_fine_uv,
+				highlight_uv,
 				frame_a),
 			buildable_water_highlight_frame_at(
-				highlight_fine_uv,
+				highlight_uv,
 				frame_b),
-			morph_blend).b,
-		0.58);
-	vec2 highlight_fade_uv = highlight_fine_uv * 0.73
-		+ vec2(
-			buildable_water_time_seconds * 0.017,
-			-buildable_water_time_seconds * 0.011);
-	float highlight_fade_field = mix(
-		buildable_water_highlight_frame_at(
-			highlight_fade_uv,
-			frame_a).a,
-		buildable_water_highlight_frame_at(
-			highlight_fade_uv,
-			frame_b).a,
-		morph_blend);
-	float fade_clock = buildable_water_time_seconds
-		* mix(1.15, 2.35, shared_wave_sample.g)
-		+ shared_wave_sample.r * TAU;
-	float fade_wave = 0.5 + 0.5 * sin(
-		fade_clock + highlight_fade_field * TAU);
-	float highlight_fade = smoothstep(
-		0.18,
-		0.82,
-		highlight_fade_field) * smoothstep(0.0, 1.0, fade_wave);
+			morph_blend);
+		shared_fine_wave = mix(
+			shared_wave_sample.b,
+			mix(
+				buildable_water_highlight_frame_at(
+					highlight_fine_uv,
+					frame_a),
+				buildable_water_highlight_frame_at(
+					highlight_fine_uv,
+					frame_b),
+				morph_blend).b,
+			0.58);
+		vec2 highlight_fade_uv = highlight_fine_uv * 0.73
+			+ vec2(
+				buildable_water_time_seconds * 0.017,
+				-buildable_water_time_seconds * 0.011);
+		float highlight_fade_field = mix(
+			buildable_water_highlight_frame_at(
+				highlight_fade_uv,
+				frame_a).a,
+			buildable_water_highlight_frame_at(
+				highlight_fade_uv,
+				frame_b).a,
+			morph_blend);
+		float fade_clock = buildable_water_time_seconds
+			* mix(1.15, 2.35, shared_wave_sample.g)
+			+ shared_wave_sample.r * TAU;
+		float fade_wave = 0.5 + 0.5 * sin(
+			fade_clock + highlight_fade_field * TAU);
+		highlight_fade = smoothstep(
+			0.18,
+			0.82,
+			highlight_fade_field) * smoothstep(0.0, 1.0, fade_wave);
+	}
 	vec2 shared_noise_texel = 1.0 / vec2(textureSize(
 		buildable_water_reflection_noise_texture,
 		0));
@@ -337,38 +420,26 @@ void fragment() {
 	vec2 shared_reflection_warp = vec2(
 		shared_wave_right - shared_wave_left,
 		shared_wave_down - shared_wave_up) * 1.65;
-	float rain_splash = rain_splash_mask(v_world_position);
-	float ripple_center = rain_ripple_sample(SCREEN_UV);
-	float ripple_left = rain_ripple_sample(
-		SCREEN_UV - vec2(water_ripple_texel_size.x * 1.5, 0.0));
-	float ripple_right = rain_ripple_sample(
-		SCREEN_UV + vec2(water_ripple_texel_size.x * 1.5, 0.0));
-	float ripple_up = rain_ripple_sample(
-		SCREEN_UV - vec2(0.0, water_ripple_texel_size.y * 1.5));
-	float ripple_down = rain_ripple_sample(
-		SCREEN_UV + vec2(0.0, water_ripple_texel_size.y * 1.5));
-	vec2 ripple_gradient = vec2(
-		ripple_right - ripple_left,
-		ripple_down - ripple_up);
 	vec2 reflection_uv = clamp(
 		SCREEN_UV + shared_reflection_warp
 			* buildable_water_reflection_distortion,
 		vec2(0.0),
 		vec2(1.0));
-	vec3 rain_reflection = texture(
+	vec4 view_reflection_sample = texture(
 		water_reflection_texture,
-		reflection_uv).rgb;
+		reflection_uv);
+	vec3 view_reflection = view_reflection_sample.rgb;
+	float view_reflection_alpha = view_reflection_sample.a;
 	normal = normalize(mix(
 		normal,
 		vec3(0.0, 0.0, 1.0),
 		rain_puddle * 0.92));
-	normal = normalize(normal + vec3(
-		ripple_gradient.x * 9.0 * rain_puddle * rain_intensity,
-		ripple_gradient.y * 9.0 * rain_puddle * rain_intensity,
-		0.0));
 	ao = mix(ao, 1.0, rain_puddle);
 	gloss = mix(gloss, max(gloss, 0.90), rain_puddle);
-	base.rgb *= mix(1.0, 0.88, rain_intensity);
+	base.rgb *= mix(
+		1.0,
+		0.88,
+		max(rain_intensity, rain_wetness) * exposed_ground);
 	float ambient_ao = mix(1.0, ao, occlusion_strength);
 
 	vec3 to_sun = normalize(sun_direction);
@@ -400,84 +471,9 @@ void fragment() {
 		1.0,
 		sun_visibility,
 		clamp(shadow_alpha, 0.0, 1.0));
-	float shallow_cloud = 0.0;
-	float deep_cloud = 0.0;
-	float cloud_occlusion = 0.0;
-	float water_cloud_shape = 0.0;
-	float large_cloud_mode = smoothstep(
-		0.94,
-		0.97,
-		cloud_shadow_coverage);
-	float extreme_cloud_mode = smoothstep(
-		0.985,
-		0.995,
-		cloud_shadow_coverage);
-	float extreme_opening = 0.0;
-	if (cloud_shadow_direct_strength > 0.001
-			|| cloud_shadow_ambient_strength > 0.001) {
-		vec2 cloud_uv = project_ground_position(
-			v_world_position + cloud_shadow_offset_px,
-			cloud_shadow_y_compression)
-			/ max(cloud_shadow_world_scale, 64.0);
-		float cloud_broad = texture(
-			cloud_shadow_noise_texture,
-			_cloud_shadow_rotate(
-				cloud_uv * 0.47,
-				0.19)).r;
-		float cloud_medium = texture(
-			cloud_shadow_noise_texture,
-			_cloud_shadow_rotate(
-				cloud_uv * 0.93 + vec2(0.41, 0.12),
-				-0.37)).g;
-		float cloud_fine = texture(
-			cloud_shadow_noise_texture,
-			_cloud_shadow_rotate(
-				cloud_uv * 1.57 + vec2(0.23, 0.67),
-				1.11)).b;
-		float cloud_shape = smoothstep(
-			0.08,
-			0.92,
-			cloud_broad * 0.50 + cloud_medium * 0.36 + cloud_fine * 0.14);
-		water_cloud_shape = cloud_shape;
-		float shallow_threshold = 1.0 - cloud_shadow_coverage;
-		float deep_threshold = 1.0
-			- cloud_shadow_coverage * cloud_shadow_coverage;
-		float shallow_softness = max(cloud_shadow_softness * 1.35, 0.001);
-		float deep_softness = max(cloud_shadow_softness * 0.95, 0.001);
-		shallow_cloud = smoothstep(
-			shallow_threshold - shallow_softness,
-			shallow_threshold + shallow_softness,
-			cloud_shape);
-		deep_cloud = smoothstep(
-			deep_threshold - deep_softness,
-			deep_threshold + deep_softness,
-			cloud_shape);
-		cloud_occlusion = shallow_cloud
-			* mix(0.42, 1.0, smoothstep(0.0, 1.0, deep_cloud));
-		float large_cloud_core = smoothstep(0.04, 0.16, cloud_shape);
-		cloud_occlusion = max(
-			cloud_occlusion,
-			large_cloud_mode * large_cloud_core * 0.94);
-		vec2 hole_uv = cloud_uv
-			* (1.4 / max(cloud_hole_size, 0.25))
-			+ vec2(0.61, 0.27);
-		float hole_noise = texture(
-			cloud_shadow_noise_texture,
-			hole_uv).b;
-		float hole_threshold = mix(
-			0.88,
-			0.58,
-			clamp(cloud_hole_amount, 0.0, 1.0));
-		extreme_opening = smoothstep(
-			hole_threshold - 0.08,
-			hole_threshold + 0.08,
-			hole_noise);
-		cloud_occlusion = max(
-			cloud_occlusion,
-			extreme_cloud_mode * 0.985);
-		cloud_occlusion *= 1.0
-			- extreme_cloud_mode * extreme_opening * 0.98;
-	}
+	CloudShadowSample cloud_sample = sample_cloud_shadow(v_world_position);
+	float cloud_occlusion = cloud_sample.occlusion;
+	float water_cloud_shape = cloud_sample.shape;
 	sun_visibility *= 1.0 - cloud_occlusion
 		* clamp(cloud_shadow_direct_strength, 0.0, 1.0);
 	vec3 sun_direct = sun_color * sun_energy
@@ -489,32 +485,7 @@ void fragment() {
 		* mix(0.35, 1.0, ambient_ao)
 		* (1.0 - cloud_occlusion
 			* clamp(cloud_shadow_ambient_strength, 0.0, 1.0));
-	float cloud_activity = smoothstep(
-		0.001,
-		0.08,
-		cloud_shadow_direct_strength + cloud_shadow_ambient_strength);
-	vec2 sky_sun_side = normalize(
-		sun_screen_direction.xy + vec2(0.0001, 0.0));
-	float sky_sun_glow = smoothstep(
-		-0.35,
-		0.95,
-		dot(SCREEN_UV - vec2(0.5), sky_sun_side));
-	vec3 sky_reflection_color = sky_color
-		* mix(0.12, 0.27, clamp(sky_energy, 0.0, 1.0));
-	sky_reflection_color += sun_color * sun_energy
-		* sky_sun_glow * 0.055;
-	float cloud_shadow_amount = smoothstep(
-		0.10,
-		0.82,
-		water_cloud_shape) * cloud_activity;
-	sky_reflection_color *= mix(1.0, 0.48, cloud_shadow_amount);
-	float cloud_rim = smoothstep(0.14, 0.38, water_cloud_shape)
-		* (1.0 - smoothstep(0.58, 0.88, water_cloud_shape))
-		* cloud_activity;
-	sky_reflection_color += mix(
-		sky_color,
-		sun_color,
-		0.34) * cloud_rim * 0.075;
+	float cloud_activity = cloud_sample.activity;
 
 	vec3 local_direct = vec3(0.0);
 	vec3 local_specular = vec3(0.0);
@@ -589,10 +560,7 @@ void fragment() {
 		sky_ambient + bounce_ambient + sun_direct)
 		+ sun_color * sun_energy * sun_specular
 			* sun_visibility * specular_strength;
-	environmental_lit *= 1.0
-		- large_cloud_mode * cloud_occlusion * 0.65;
-	environmental_lit *= 1.0
-		- extreme_cloud_mode * (1.0 - extreme_opening) * 0.78;
+	environmental_lit *= cloud_shadow_final_attenuation(cloud_sample);
 	vec3 world_lamp_light = world_lamp_light_at(v_world_position);
 	vec3 local_lit = base.rgb * local_direct + local_specular;
 	local_lit += base.rgb * world_lamp_light;
@@ -604,10 +572,48 @@ void fragment() {
 	float water_light_energy = dot(
 		water_lighting,
 		vec3(0.2126, 0.7152, 0.0722));
-	vec3 water_reflection_color = mix(
-		rain_reflection,
-		sky_reflection_color,
-		mix(0.38, 0.56, cloud_activity));
+	float puddle_mix = clamp(rain_inner, 0.0, 1.0);
+	float puddle_wave = mix(
+		sky_water_shallow_wave,
+		sky_water_deep_wave,
+		puddle_mix);
+	float puddle_blur = mix(
+		sky_water_shallow_blur,
+		sky_water_deep_blur,
+		puddle_mix);
+	float puddle_contrast = mix(
+		sky_water_shallow_contrast,
+		sky_water_deep_contrast,
+		puddle_mix);
+	float puddle_strength = mix(
+		sky_water_shallow_strength,
+		sky_water_deep_strength,
+		puddle_mix);
+	vec3 puddle_water_tint = mix(
+		sky_water_shallow_tint,
+		sky_water_deep_tint,
+		puddle_mix);
+	vec3 channel_sky_reflection = build_sky_reflection(
+		v_world_position,
+		SCREEN_UV,
+		sky_water_channel_tint,
+		sky_water_channel_strength,
+		sky_water_channel_blur,
+		sky_water_channel_contrast,
+		sky_water_channel_wave,
+		view_reflection,
+		sky_reflect_view_reflection_mix * view_reflection_alpha);
+	vec3 puddle_sky_reflection = build_sky_reflection(
+		v_world_position,
+		SCREEN_UV,
+		puddle_water_tint,
+		puddle_strength,
+		puddle_blur,
+		puddle_contrast,
+		puddle_wave,
+		view_reflection,
+		sky_reflect_view_reflection_mix
+			* view_reflection_alpha);
 	float water_light_driver = smoothstep(
 		0.012,
 		0.42,
@@ -621,7 +627,7 @@ void fragment() {
 			* clamp(buildable_water_surface_alpha, 0.0, 1.0);
 		vec4 deep_puddle_surface = buildable_deep_puddle_water_surface(
 			base.rgb,
-			water_reflection_color,
+			channel_sky_reflection,
 			water_lighting,
 			local_specular,
 			sun_specular,
@@ -641,7 +647,7 @@ void fragment() {
 	}
 	vec4 puddle_surface = buildable_deep_puddle_water_surface(
 		base.rgb,
-		water_reflection_color,
+		puddle_sky_reflection,
 		water_lighting,
 		local_specular,
 		sun_specular,
@@ -656,30 +662,23 @@ void fragment() {
 		shared_wave_sample.g,
 		shared_fine_wave,
 		highlight_fade);
+	float buildable_water_ground_gate = 0.0;
+	if (buildable_water_enabled > 0.5) {
+		buildable_water_ground_gate = water_fill_mask;
+	}
 	float puddle_alpha = puddle_surface.a
-		* (1.0 - buildable_water_opacity);
+		* (1.0 - buildable_water_opacity)
+		* (1.0 - buildable_water_ground_gate);
 	lit = mix(
-		lit * mix(1.0, 0.88, rain_intensity),
+		lit * mix(
+			1.0,
+			0.88,
+			max(rain_intensity, rain_wetness)),
 		puddle_surface.rgb,
 		puddle_alpha);
+	float exposed_water_surface = 1.0 - buildable_water_ground_gate;
 	lit += sky_color * rain_shore * 0.08
-		* water_alpha * water_brightness;
-	lit += sky_color * ripple_center * rain_puddle
-		* rain_ripple_strength * (0.045 + sky_energy * 0.065)
-		* water_alpha * water_brightness;
-	vec3 splash_lighting = sky_ambient + bounce_ambient
-		+ sun_direct + local_direct + world_lamp_light;
-	float splash_light_energy = dot(
-		splash_lighting,
-		vec3(0.2126, 0.7152, 0.0722));
-	float splash_visibility = mix(
-		0.06,
-		1.0,
-		smoothstep(0.006, 0.20, splash_light_energy));
-	vec3 splash_color = sky_color * (0.06 + sky_energy * 0.28)
-		+ sun_color * sun_energy * 0.16
-		+ local_direct * 0.42;
-	lit += splash_color * rain_splash * splash_visibility;
+		* water_alpha * water_brightness * exposed_water_surface;
 	float grass_noise_shadow = 0.0;
 	if (grass_noise_shadow_strength > 0.001) {
 		vec2 grass_uv = (
@@ -732,13 +731,13 @@ void fragment() {
 	} else if (debug_mode == 12) {
 		COLOR = vec4(vec3(rain_puddle), 1.0);
 	} else if (debug_mode == 13) {
-		COLOR = vec4(vec3(ripple_center), 1.0);
+		COLOR = vec4(vec3(highlight_fade), 1.0);
 	} else if (debug_mode == 14) {
-		COLOR = vec4(rain_reflection, 1.0);
+		COLOR = vec4(channel_sky_reflection, 1.0);
 	} else if (debug_mode == 15) {
-		COLOR = vec4(vec3(shallow_cloud), 1.0);
+		COLOR = vec4(vec3(cloud_sample.shallow), 1.0);
 	} else if (debug_mode == 16) {
-		COLOR = vec4(vec3(deep_cloud), 1.0);
+		COLOR = vec4(vec3(cloud_sample.deep), 1.0);
 	} else {
 		if (buildable_water_static_ice > 0.5) {
 			vec2 ice_uv = v_world_position

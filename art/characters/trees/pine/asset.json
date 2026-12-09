@@ -4,20 +4,20 @@
   "runtime_dir": "art/characters/trees/pine",
   "canvas": [
     64,
-    128
+    256
   ],
   "layers": [
     {
       "index": 0,
       "name": "layer",
-      "flags": 3,
+      "flags": 2,
       "type": 0,
       "child_level": 0,
       "opacity": 255,
       "runtime_file": "art/characters/trees/pine/layers/layer.png",
       "alpha_bounds": [
         0,
-        64,
+        128,
         64,
         64
       ],
@@ -32,10 +32,26 @@
       "opacity": 255,
       "runtime_file": "art/characters/trees/pine/layers/wall.png",
       "alpha_bounds": [
+        25,
+        161,
+        12,
+        15
+      ],
+      "components": []
+    },
+    {
+      "index": 2,
+      "name": "roof",
+      "flags": 3,
+      "type": 0,
+      "child_level": 0,
+      "opacity": 255,
+      "runtime_file": "art/characters/trees/pine/layers/roof.png",
+      "alpha_bounds": [
         2,
-        0,
+        64,
         58,
-        102
+        101
       ],
       "components": []
     }
@@ -43,19 +59,18 @@
   "proxy_source": "art/source/trees/pine/Tree1_3DShadowProxy.blend",
   "proxy_runtime": "art/characters/trees/pine/shadow_proxy.glb",
   "surface_maps": {
-    "color.png": "1a980a61390248d0e8fdf3398395debb86d4f60a4139377d185772bce251c94e",
-    "normal.png": "bebc06dbb1dbd448edbb49f4c7d5a981d571a758c8ef7cb876f09a38cfaf73a3",
-    "specular.png": "133c1e896994f1f524204981e9b0af626172123c15e7ed4d017ac08f9bccfb89",
-    "occlusion.png": "7a2f54fa765909225680792ce6f73fffc732ce2a8caca100edd3bf7cd30d7adc"
+    "color.png": "e4985a82b981f931b8cbe5a54d95980acecbff1f442cb6578f4a7c04192c44e3",
+    "normal.png": "b9cfdaa0e7a295bbbbcda040e7b773640b9024946038557dc5e6c0c52442a7cd",
+    "specular.png": "8fb7956dafbfa4ad062ed37c1ecfc88149a5026faaa6101fdc3bbd2a3dfd0e0a",
+    "occlusion.png": "f99094e167e32c0d3c810cb7d9b8d3721bcf621d8f3b29a86c711ce8ee9d8da6"
   },
   "source_hashes": {
-    "tree1.aseprite": "c5252c896e4810ac87c2141d5f6336690a7f8fbc9a03a0a796f4448ee91f1444",
-    "tree1.png": "1a980a61390248d0e8fdf3398395debb86d4f60a4139377d185772bce251c94e",
-    "Tree1_3DShadowProxy.blend": "84ee539bdb6eec4a2768df33f068fc88e88b70e5b308a361d78dea9694cec825",
-    "tree1_lighting/wall.png": "48cdba9e7f08dd1b19dfb19f50d6b635bd370aec07792d8ccd7ad3495c60eabb",
-    "tree1_lighting/wall_n.png": "bebc06dbb1dbd448edbb49f4c7d5a981d571a758c8ef7cb876f09a38cfaf73a3",
-    "tree1_lighting/wall_o.png": "7a2f54fa765909225680792ce6f73fffc732ce2a8caca100edd3bf7cd30d7adc",
-    "tree1_lighting/wall_s.png": "133c1e896994f1f524204981e9b0af626172123c15e7ed4d017ac08f9bccfb89"
+    "tree1.aseprite": "6f00b2a46bf0b127e11b88fcd749e00d216fb4be43354dca9f5af475e4fb3f3c",
+    "Tree1_3DShadowProxy.blend": "0fee6a4501304d7216ed9e496432582812b1f268ca2f04a8f06676beda644da6",
+    "tree1_lighting_full_updated/wall.png": "e4985a82b981f931b8cbe5a54d95980acecbff1f442cb6578f4a7c04192c44e3",
+    "tree1_lighting_full_updated/wall_n.png": "b9cfdaa0e7a295bbbbcda040e7b773640b9024946038557dc5e6c0c52442a7cd",
+    "tree1_lighting_full_updated/wall_o.png": "f99094e167e32c0d3c810cb7d9b8d3721bcf621d8f3b29a86c711ce8ee9d8da6",
+    "tree1_lighting_full_updated/wall_s.png": "8fb7956dafbfa4ad062ed37c1ecfc88149a5026faaa6101fdc3bbd2a3dfd0e0a"
   },
   "proxy_metadata": {
     "source_blend": "art/source/trees/pine/Tree1_3DShadowProxy.blend",
@@ -73,12 +88,12 @@
     "bounds_max_px": [
       32.0695,
       31.9308,
-      112.3084
+      134.7701
     ],
     "size_px": [
       64.139,
       63.8616,
-      112.3084
+      134.7701
     ],
     "pivot_px": [
       0.0,

@@ -57,6 +57,12 @@ func _audit_full_test_layout() -> void:
 			unreachable.append("%s@%s" % [str(b.id), str(b.cell)])
 	var money_ok: bool = GameState.money == GameState.FULL_TEST_MONEY
 	var rep_ok: bool = is_equal_approx(GameState.reputation, GameState.FULL_TEST_REPUTATION)
+	var full_test_pool_cells := 0
+	for y in range(World.FULL_TEST_POOL_SIZE.y):
+		for x in range(World.FULL_TEST_POOL_SIZE.x):
+			if world.is_water_cell(
+					World.FULL_TEST_POOL_ORIGIN + Vector2i(x, y)):
+				full_test_pool_cells += 1
 	checks.append("完全测试模式布局：资金 %s（应 %s，%s）｜ 口碑 %.0f（应 %.0f，%s）｜ 建筑 %d 栋 ｜ 压住路面 %d 栋%s ｜ 接不上主路 %d 栋%s" % [
 		GameState.format_money(GameState.money), GameState.format_money(GameState.FULL_TEST_MONEY), str(money_ok),
 		GameState.reputation, GameState.FULL_TEST_REPUTATION, str(rep_ok),
@@ -64,6 +70,10 @@ func _audit_full_test_layout() -> void:
 		"" if on_road.is_empty() else "（%s）" % ", ".join(on_road),
 		unreachable.size(),
 		"" if unreachable.is_empty() else "（%s）" % ", ".join(unreachable)])
+	checks.append("完全测试模式 10×10 水渠水池：%s（%d/100）" % [
+		str(full_test_pool_cells == 100),
+		full_test_pool_cells,
+	])
 
 
 func _run_idle_animation_checks() -> void:

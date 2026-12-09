@@ -38,10 +38,6 @@ extends Resource
 @export_range(0.1, 2.0, 0.01) var spring_height_scale := 1.0
 @export_range(0.1, 2.0, 0.01) var summer_height_scale := 1.02
 @export_range(0.1, 2.0, 0.01) var autumn_height_scale := 0.92
-@export_range(0.0, 2.0, 0.01) var spring_wind_multiplier := 1.0
-@export_range(0.0, 2.0, 0.01) var summer_wind_multiplier := 1.05
-@export_range(0.0, 2.0, 0.01) var autumn_wind_multiplier := 1.12
-@export_range(0.0, 2.0, 0.01) var winter_wind_multiplier := 0.0
 @export_range(1.0, 32.0, 0.5) var winter_short_height_px := 6.0
 @export_range(1.0, 32.0, 0.5) var winter_tall_height_px := 11.0
 
@@ -94,18 +90,6 @@ func height_scale_for_season(season_id: String) -> float:
 			return autumn_height_scale
 		_:
 			return spring_height_scale
-
-
-func wind_multiplier_for_season(season_id: String) -> float:
-	match season_id:
-		"summer":
-			return summer_wind_multiplier
-		"autumn":
-			return autumn_wind_multiplier
-		"winter":
-			return winter_wind_multiplier
-		_:
-			return spring_wind_multiplier
 
 
 func palette_for_season(season_id: String) -> Dictionary:

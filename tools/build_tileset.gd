@@ -12,7 +12,7 @@ const SOURCE_TILES: Array[String] = [
 	"res://art/characters/ground/grass_trimmed/color.png",
 	"res://art/placeholders/tiles/ninja_wasteland_2x.png",
 	"res://art/generated/water_tutorial_no_bank/water_bed_no_bank.png",
-	"res://art/generated/water_channel_runtime/river_bed_atlas_runtime.png",
+	"res://art/generated/water_channel_runtime/river_bed_lawn_atlas.png",
 ]
 
 

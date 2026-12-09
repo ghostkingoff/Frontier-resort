@@ -6,6 +6,7 @@ render_mode unshaded;
 
 uniform sampler2D blade_atlas : filter_nearest, repeat_disable;
 uniform sampler2D building_terrain_mask : filter_nearest, repeat_disable;
+uniform sampler2D eligibility_mask : filter_nearest, repeat_disable;
 uniform float atlas_columns = 4.0;
 uniform vec2 field_size_px = vec2(4096.0, 2560.0);
 
@@ -79,11 +80,16 @@ void vertex() {
 }
 
 void fragment() {
-	if (v_grass_density_keep < 0.5) {
+	vec2 eligibility_uv = clamp(
+		v_world_root / max(field_size_px, vec2(1.0)),
+		vec2(0.0),
+		vec2(0.999999));
+	if (texture(eligibility_mask, eligibility_uv).r < 0.5
+			|| v_grass_density_keep < 0.5) {
 		discard;
 	}
 	vec2 building_mask_uv = clamp(
-		v_world_position / max(field_size_px, vec2(1.0)),
+		v_world_root / max(field_size_px, vec2(1.0)),
 		vec2(0.0),
 		vec2(0.999999));
 	if (texture(building_terrain_mask, building_mask_uv).r > 0.5) {

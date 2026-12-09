@@ -7,6 +7,7 @@ signal tick(progress: float, hour: float)
 signal phase_changed(phase: int)
 signal day_finished()
 signal morning_started()
+signal time_skipped(game_hours: float)
 
 enum Phase { RUNNING, SETTLEMENT }
 enum Speed { X1, X2, X4, X64 }
@@ -108,10 +109,12 @@ func skip_to_end_of_day() -> void:
 	if phase == Phase.SETTLEMENT:
 		return
 	if not settle_24_done:
+		time_skipped.emit(maxf(24.0 - current_hour(), 0.0))
 		progress = SETTLE_PROGRESS
 		settle_24_done = true
 		_enter_settlement()
 	else:
+		time_skipped.emit(maxf(30.0 - current_hour(), 0.0))
 		progress = 0.0
 		settle_24_done = false
 		night_managed = false
@@ -130,12 +133,14 @@ func resume_night() -> void:
 
 
 func start_new_day() -> void:
+	time_skipped.emit(maxf(30.0 - current_hour(), 0.0))
 	progress = 0.0
 	paused = false
 	phase = Phase.RUNNING
 	settle_24_done = false
 	night_managed = false
 	phase_changed.emit(phase)
+	morning_started.emit()
 	tick.emit(progress, current_hour())
 
 
