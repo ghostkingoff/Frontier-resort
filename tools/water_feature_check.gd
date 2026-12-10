@@ -433,10 +433,11 @@ func _run_checks() -> void:
 				"buildable_water_highlight_mask_texture")
 			and tile_shader_source.contains("mask_direction")
 			and tile_shader_source.contains(
-				"length(highlight_world_drift)")
+				"length(highlight_world_drift)\n\t\t\t* 2.0")
 			and tile_shader_source.contains(
 				"reflection_noise_uv = broad_uv")
-			and tile_shader_source.contains("1.18 * 10.0")
+			and tile_shader_source.contains(
+				"buildable_water_highlight_radius_px * 1.18")
 			and tile_shader_source.contains("exposed_water_surface")
 			and tile_shader_source.contains(
 				"buildable_water_reflection_noise_texture")

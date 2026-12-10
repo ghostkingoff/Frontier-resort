@@ -253,14 +253,14 @@ void fragment() {
 	vec2 shared_water_flow = vec2(0.7071, 0.7071);
 	vec2 highlight_flow_scroll = shared_water_flow
 		* buildable_water_time_seconds
-		* vec2(0.028, 0.018);
+		* vec2(0.056, 0.036);
 	vec2 highlight_uv = buildable_water_noise_uv(
 		v_world_position / buildable_water_highlight_radius_px
 			- highlight_flow_scroll);
 	vec2 highlight_fine_uv = buildable_water_noise_uv(
 		v_world_position / buildable_water_highlight_fine_radius_px
 		+ vec2(-shared_water_flow.y, shared_water_flow.x)
-			* buildable_water_time_seconds * 0.019
+			* buildable_water_time_seconds * 0.038
 		- highlight_flow_scroll * 1.7);
 	vec2 reflection_flow_scroll = shared_water_flow
 		* buildable_water_time_seconds
@@ -283,12 +283,12 @@ void fragment() {
 		reflection_noise_uv = broad_uv;
 		vec2 fine_uv = static_uv * 1.37
 			+ vec2(-shared_water_flow.y, shared_water_flow.x)
-				* buildable_water_time_seconds * 0.004
+				* buildable_water_time_seconds * 0.008
 			+ vec2(0.19, 0.37);
 		vec2 fade_uv = static_uv * 0.73
 			+ vec2(
-				buildable_water_time_seconds * 0.003,
-				-buildable_water_time_seconds * 0.002);
+				buildable_water_time_seconds * 0.006,
+				-buildable_water_time_seconds * 0.004);
 		float broad_luma = dot(
 			texture(
 				buildable_water_highlight_texture,
@@ -320,18 +320,19 @@ void fragment() {
 		vec2 highlight_direction = shared_water_flow;
 		vec2 highlight_world_drift = highlight_direction
 			* buildable_water_time_seconds
-			* vec2(0.028, 0.018)
+			* vec2(0.056, 0.036)
 			* 0.18
 			* buildable_water_highlight_radius_px;
 		vec2 mask_direction = vec2(
 			-highlight_direction.y,
 			highlight_direction.x);
 		vec2 mask_drift_world = mask_direction
-			* length(highlight_world_drift);
+			* length(highlight_world_drift)
+			* 2.0;
 		vec2 mask_uv = buildable_water_noise_uv(
 			(v_world_position + mask_drift_world)
 				/ max(
-					buildable_water_highlight_radius_px * 1.18 * 10.0,
+					buildable_water_highlight_radius_px * 1.18,
 					1.0));
 		vec3 mask_rgb = texture(
 			buildable_water_highlight_mask_texture,
