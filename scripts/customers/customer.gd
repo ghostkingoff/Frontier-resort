@@ -18,6 +18,11 @@ const NEAR_CLAIM_TILES := 5          # 走到店铺几格以内才真正占位�
 const NEAR_CLAIM_PX := NEAR_CLAIM_TILES * 32.0
 const BIKE_HOURS := 2.0              # 共享单车加速持续几游戏小时
 const BIKE_SPEED_MULT := 2.2
+const GUESTMAN1_SPRITE_BASE := "res://art/characters/customers/guestman1"
+const STAR_PLAYER_SPRITE_BASE := "res://art/characters/player/star2a"
+const GUESTMAN1_SPRITE_OFFSET := Vector2(0.0, -10.0)
+const STAR_PLAYER_SPRITE_OFFSET := Vector2(0.0, -6.0)
+const GUESTMAN1_NAME_LABEL_Y := -54.0
 # 住客早上陆续醒来：不早于最早时间，且在 [最早, 最晚) 内随机
 const WAKE_EARLIEST := 6.5      # 06:30
 const WAKE_LATEST := 7.5        # 07:30
@@ -111,6 +116,7 @@ func setup(customer_type: Dictionary, world_ref: Node2D, spawn_pos: Vector2,
 func _build_sprite() -> void:
 	var base := str(type_data.get("sprite", "res://art/placeholder/characters/Boy"))
 	_build_sprite_base(base + "/walk.png", base + "/idle.png")
+	_apply_imported_sprite_alignment(base)
 	name_label = Label.new()
 	name_label.name = "NameLabel"
 	name_label.text = customer_name
@@ -126,9 +132,25 @@ func _build_sprite() -> void:
 		"font_outline_color",
 		Color(0.04, 0.03, 0.03, 0.92))
 	name_label.add_theme_constant_override("outline_size", 3)
-	name_label.position = Vector2(-64.0, -43.0)
+	name_label.position = Vector2(
+		-64.0,
+		GUESTMAN1_NAME_LABEL_Y
+			if base.trim_suffix("/") == GUESTMAN1_SPRITE_BASE
+			else -43.0)
 	name_label.size = Vector2(128.0, 20.0)
 	add_child(name_label)
+
+
+func _apply_imported_sprite_alignment(base: String) -> void:
+	# 正式角色素材已是 48px 宽的原生帧，不再套用占位素材的 2 倍缩放。
+	# guestman1 的帧裁掉了上下透明留白（48×56），offset 与 rect 底边同时对齐脚线。
+	var normalized_base := base.trim_suffix("/")
+	if normalized_base == GUESTMAN1_SPRITE_BASE:
+		sprite.scale = Vector2.ONE
+		sprite.offset = GUESTMAN1_SPRITE_OFFSET
+	elif normalized_base == STAR_PLAYER_SPRITE_BASE:
+		sprite.scale = Vector2.ONE
+		sprite.offset = STAR_PLAYER_SPRITE_OFFSET
 
 
 func set_indoor_lighting(on: bool) -> void:
