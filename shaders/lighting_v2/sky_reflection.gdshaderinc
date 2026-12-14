@@ -1,5 +1,5 @@
 uniform sampler2D sky_reflect_cloud_texture : filter_linear, repeat_enable;
-uniform sampler2D sky_reflect_wave_texture : filter_linear, repeat_enable;
+uniform sampler2D sky_reflect_ripple_texture : filter_linear, repeat_enable;
 uniform vec3 sky_reflect_zenith_color : source_color = vec3(0.27, 0.40, 0.54);
 uniform vec3 sky_reflect_upper_color : source_color = vec3(0.58, 0.72, 0.80);
 uniform vec3 sky_reflect_horizon_color : source_color = vec3(0.77, 0.84, 0.86);
@@ -16,7 +16,13 @@ uniform float sky_reflect_moon_reflection : hint_range(0.0, 1.0) = 0.0;
 uniform float sky_reflect_strength : hint_range(0.0, 1.0) = 0.75;
 uniform float sky_reflect_contrast : hint_range(0.0, 1.5) = 0.55;
 uniform float sky_reflect_blur : hint_range(0.0, 1.0) = 0.28;
-uniform float sky_reflect_wave_distortion : hint_range(0.0, 0.2) = 0.08;
+uniform float sky_reflect_wave_world_px = 12.0;
+uniform vec2 sky_reflect_wave_screen_scale = vec2(
+	0.00078125,
+	0.0013888889);
+uniform vec2 sky_reflect_ripple_scale_px = vec2(900.0, 420.0);
+uniform float sky_reflect_ripple_speed = 0.85;
+uniform float sky_reflect_ripple_vertical_ratio : hint_range(0.0, 0.5) = 0.15;
 uniform float sky_reflect_horizon_boost : hint_range(0.0, 0.4) = 0.15;
 uniform float sky_reflect_time_seconds = 0.0;
 uniform vec2 sky_reflect_cloud_offset_px = vec2(0.0);
@@ -94,22 +100,46 @@ float sky_reflect_cloud_density(
 	return broad * 0.50 + medium * 0.36 + detail * 0.14;
 }
 
+vec2 water_ripple_warp(
+		vec2 world_position,
+		float time_seconds,
+		vec2 scale_px,
+		float speed,
+		float vertical_ratio) {
+	vec2 safe_scale = max(scale_px, vec2(1.0));
+	vec2 ripple_uv = world_position / safe_scale
+		+ vec2(
+			time_seconds * 0.012,
+			-time_seconds * 0.007)
+			* speed;
+	vec2 detail_uv = world_position
+		/ max(safe_scale * vec2(1.73, 0.72), vec2(1.0))
+		+ vec2(
+			-time_seconds * 0.009,
+			time_seconds * 0.005)
+			* speed
+		+ vec2(0.31, 0.17);
+	float broad = texture(
+		sky_reflect_ripple_texture,
+		ripple_uv).r - 0.5;
+	float fine = texture(
+		sky_reflect_ripple_texture,
+		detail_uv).b - 0.5;
+	float crest = texture(
+		sky_reflect_ripple_texture,
+		ripple_uv * 1.37 + vec2(0.41, 0.23)).g - 0.5;
+	return vec2(
+		broad * 0.76 + fine * 0.34 + crest * 0.16,
+		(broad * 0.27 + fine * 0.13) * vertical_ratio);
+}
+
 vec2 sky_reflect_wave_warp(vec2 world_position) {
-	vec2 texture_size = max(
-		vec2(textureSize(sky_reflect_wave_texture, 0)),
-		vec2(1.0));
-	vec2 uv = vec2(
-		world_position.x / (texture_size.x * 0.58),
-		world_position.y
-			/ (texture_size.y * 0.58)
-			/ 0.70710678)
-		+ vec2(0.70710678)
-			* sky_reflect_time_seconds
-			* vec2(0.028, 0.018)
-			* 0.18;
-	float a = texture(sky_reflect_wave_texture, uv).r - 0.5;
-	float b = texture(sky_reflect_wave_texture, uv).g - 0.5;
-	return vec2(a, b);
+	return water_ripple_warp(
+		world_position,
+		sky_reflect_time_seconds,
+		sky_reflect_ripple_scale_px,
+		sky_reflect_ripple_speed,
+		sky_reflect_ripple_vertical_ratio);
 }
 
 float sky_reflect_cloud_mask(
@@ -153,12 +183,14 @@ vec3 build_sky_reflection(
 			+ sky_reflect_zenith_color * 0.08,
 		sky_reflect_night_factor);
 	vec2 wave_warp = sky_reflect_wave_warp(world_position);
-	float wave_amount = sky_reflect_wave_distortion
-		* max(wave_scale, 0.05);
+	vec2 wave_screen_offset = wave_warp
+		* sky_reflect_wave_world_px
+		* max(wave_scale, 0.05)
+		* sky_reflect_wave_screen_scale;
 	float vertical = clamp(
 		screen_uv.y
-			+ wave_warp.y * wave_amount
-			+ wave_warp.x * wave_amount * 0.22,
+			+ wave_screen_offset.y
+			+ wave_screen_offset.x * 0.22,
 		0.0,
 		1.0);
 	float blur = clamp(

@@ -1,0 +1,17 @@
+{
+	"cell_count": 13,
+	"generator": "res://tools/generate_water_caustic_field.gd",
+	"junction_glow_strength": 0.82,
+	"junction_radius": [
+		0.018,
+		0.16
+	],
+	"license": "Original project-generated texture",
+	"rgb_dispersion_pixels": 2.0,
+	"role": "single seamless color-split Voronoi caustic texture",
+	"runtime_motion": "two opposite panners combined with min()",
+	"size": [
+		512,
+		512
+	]
+}

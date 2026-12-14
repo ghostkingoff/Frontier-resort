@@ -19,6 +19,7 @@ var spring: SpringWorldLighting
 var hold_seconds := 0.0
 var capture_winter := false
 var capture_sky_debug := false
+var capture_water_bed := false
 var pond_origin := Vector2i(-1, -1)
 var gallery_origin := Vector2i(-1, -1)
 
@@ -33,6 +34,8 @@ func _ready() -> void:
 			capture_winter = true
 		elif arg == "--capture-sky-debug":
 			capture_sky_debug = true
+		elif arg == "--capture-water-bed":
+			capture_water_bed = true
 	SaveManager.save_dir = SaveManager._best_test_dir()
 	SaveManager.read_only = false
 	SaveManager.active_slot = 1
@@ -351,96 +354,104 @@ func _run_checks() -> void:
 		])
 	var puddle_reflection_strength := float(
 		surface_material.get_shader_parameter("rain_reflection_strength"))
-	var reflection_distortion := float(
+	var ripple_world_px := float(surface_material.get_shader_parameter(
+		"buildable_water_ripple_world_px"))
+	var ripple_screen_scale := surface_material.get_shader_parameter(
+		"buildable_water_ripple_screen_scale") as Vector2
+	var ripple_scale := surface_material.get_shader_parameter(
+		"buildable_water_ripple_scale_px") as Vector2
+	var ripple_speed := float(surface_material.get_shader_parameter(
+		"buildable_water_ripple_speed"))
+	var ripple_vertical_ratio := float(
 		surface_material.get_shader_parameter(
-			"buildable_water_reflection_distortion"))
-	var wave_strength := float(surface_material.get_shader_parameter(
-		"buildable_water_wave_strength"))
-	var fade_strength := float(surface_material.get_shader_parameter(
-		"buildable_water_highlight_fade_strength"))
+			"buildable_water_ripple_vertical_ratio"))
 	var surface_max_alpha := float(surface_material.get_shader_parameter(
 		"water_surface_max_alpha"))
-	var highlight_radius := float(surface_material.get_shader_parameter(
-		"buildable_water_highlight_radius_px"))
-	var highlight_fine_radius := float(
-		surface_material.get_shader_parameter(
-			"buildable_water_highlight_fine_radius_px"))
-	var reflection_radius := float(surface_material.get_shader_parameter(
-		"buildable_water_reflection_radius_px"))
-	var highlight_frame_grid := surface_material.get_shader_parameter(
-		"buildable_water_highlight_frame_grid") as Vector2
-	var highlight_morph_rate := float(
-		surface_material.get_shader_parameter(
-			"buildable_water_highlight_morph_rate"))
 	var reflection_texture := surface_material.get_shader_parameter(
 		"water_reflection_texture") as Texture2D
-	var highlight_texture := surface_material.get_shader_parameter(
-		"buildable_water_highlight_texture") as Texture2D
-	var highlight_mask_texture := surface_material.get_shader_parameter(
-		"buildable_water_highlight_mask_texture") as Texture2D
-	var highlight_static := float(surface_material.get_shader_parameter(
-		"buildable_water_highlight_static"))
-	var reflection_noise_texture := surface_material.get_shader_parameter(
-		"buildable_water_reflection_noise_texture") as Texture2D
 	var rain_noise_texture := surface_material.get_shader_parameter(
 		"rain_noise_texture") as Texture2D
+	var caustic_texture := bed_material.get_shader_parameter(
+		"buildable_water_caustic_texture") as Texture2D
+	var bed_caustic_enabled := float(bed_material.get_shader_parameter(
+		"buildable_water_caustic_enabled"))
+	var surface_caustic_enabled := float(
+		surface_material.get_shader_parameter(
+			"buildable_water_caustic_enabled"))
+	var caustic_scale := float(bed_material.get_shader_parameter(
+		"buildable_water_caustic_scale_px"))
+	var caustic_vertical_scale := float(
+		bed_material.get_shader_parameter(
+			"buildable_water_caustic_vertical_scale"))
+	var caustic_offset := bed_material.get_shader_parameter(
+		"buildable_water_caustic_offset_px") as Vector2
+	var caustic_strength := float(bed_material.get_shader_parameter(
+		"buildable_water_caustic_strength"))
+	var caustic_opacity_multiplier := float(
+		bed_material.get_shader_parameter(
+			"buildable_water_caustic_opacity_multiplier"))
+	var caustic_speed_a := bed_material.get_shader_parameter(
+		"buildable_water_caustic_speed_a") as Vector2
+	var caustic_speed_b := bed_material.get_shader_parameter(
+		"buildable_water_caustic_speed_b") as Vector2
 	var tile_shader_source := FileAccess.get_file_as_string(
 		"res://shaders/lighting_v2/spring_tile.gdshader")
-	var highlight_image := highlight_texture.get_image() \
-		if highlight_texture != null else null
-	var reflection_noise_image := reflection_noise_texture.get_image() \
-		if reflection_noise_texture != null else null
 	var rain_noise_image := rain_noise_texture.get_image() \
 		if rain_noise_texture != null else null
+	var caustic_image := caustic_texture.get_image() \
+		if caustic_texture != null else null
+	var caustic_audit_value: Variant = JSON.parse_string(
+		FileAccess.get_file_as_string(
+			"res://art/generated/water_channel_runtime/"
+				+ "water_caustic_texture_audit.json"))
+	var caustic_audit: Dictionary = caustic_audit_value \
+		if caustic_audit_value is Dictionary else {}
+	var ripple_camera := get_viewport().get_camera_2d()
+	var ripple_scale_follows_zoom := false
+	if ripple_camera != null:
+		var viewport_size := get_viewport().get_visible_rect().size
+		var expected_scale: Vector2 = spring._water_ripple_screen_scale_for(
+			ripple_camera.zoom,
+			viewport_size)
+		var doubled_scale: Vector2 = spring._water_ripple_screen_scale_for(
+			ripple_camera.zoom * 2.0,
+			viewport_size)
+		ripple_scale_follows_zoom = \
+			ripple_screen_scale.is_equal_approx(expected_scale) \
+			and doubled_scale.is_equal_approx(expected_scale * 2.0)
 	var noise_audit_value: Variant = JSON.parse_string(
 		FileAccess.get_file_as_string(
 			"res://art/generated/water_channel_runtime/"
 				+ "water_noise_set_audit.json"))
 	var noise_audit: Dictionary = noise_audit_value \
 		if noise_audit_value is Dictionary else {}
-	var noise_textures: Dictionary = noise_audit.get(
-		"textures",
-		{}) if noise_audit.get("textures", {}) is Dictionary else {}
 	failed += _check(
-		"冰面裂纹高光只在旧高光噪波遮罩内显示",
+		"旧高光与噪声扭曲已移除，并接入水平波纹反射",
 		puddle_reflection_strength > 0.0
-			and reflection_distortion > 0.0
-			and wave_strength > 0.0
-			and is_equal_approx(fade_strength, 0.48)
+			and is_equal_approx(ripple_world_px, 6.0)
+			and ripple_scale_follows_zoom
+			and ripple_scale.is_equal_approx(Vector2(900.0, 420.0))
+			and is_equal_approx(ripple_speed, 0.85)
+			and is_equal_approx(ripple_vertical_ratio, 0.035)
 			and is_equal_approx(surface_max_alpha, 0.8)
-			and is_equal_approx(highlight_radius, 320.0)
-			and is_equal_approx(highlight_fine_radius, 145.0)
-			and is_equal_approx(reflection_radius, 320.0)
-			and highlight_frame_grid.is_equal_approx(Vector2(4.0, 4.0))
-			and is_equal_approx(highlight_morph_rate, 10.0)
 			and reflection_texture != null
-			and highlight_texture != null
-			and highlight_mask_texture != null
-			and reflection_noise_texture != null
 			and rain_noise_texture != null
 			and rain_noise_texture.resource_path.ends_with(
 				"puddle_shape_noise.png")
-			and highlight_texture.resource_path.ends_with(
-				"ice_surface_cracked.png")
-			and highlight_mask_texture.resource_path.ends_with(
-				"water_reflection_noise.png")
-			and is_equal_approx(highlight_static, 1.0)
-			and reflection_noise_texture.resource_path.ends_with(
-				"ice_surface_cracked.png")
 			and tile_shader_source.contains(
-				"buildable_water_highlight_texture")
+				"buildable_water_ripple_world_px")
 			and tile_shader_source.contains(
-				"buildable_water_highlight_mask_texture")
-			and tile_shader_source.contains("mask_direction")
+				"buildable_water_ripple_screen_scale")
 			and tile_shader_source.contains(
-				"length(highlight_world_drift)\n\t\t\t* 2.0")
+				"water_ripple_warp(")
 			and tile_shader_source.contains(
-				"reflection_noise_uv = broad_uv")
-			and tile_shader_source.contains(
-				"buildable_water_highlight_radius_px * 1.18")
-			and tile_shader_source.contains("exposed_water_surface")
-			and tile_shader_source.contains(
+				"horizontal_ripple")
+			and not tile_shader_source.contains(
+				"buildable_water_highlight")
+			and not tile_shader_source.contains(
 				"buildable_water_reflection_noise_texture")
+			and tile_shader_source.contains(
+				"exposed_water_surface")
 			and tile_shader_source.count(
 				"buildable_deep_puddle_water_surface(") >= 3
 			and tile_shader_source.contains("build_sky_reflection(")
@@ -448,62 +459,173 @@ func _run_checks() -> void:
 				"sky_reflection.gdshaderinc")
 			and spring.rain_reflection_viewport.render_target_update_mode \
 				in [SubViewport.UPDATE_ONCE, SubViewport.UPDATE_DISABLED],
-		"puddle_strength=%.2f distortion=%.3f wave=%.2f fade=%.2f alpha_max=%.2f highlight_radius=%.0f/%.0f reflection_radius=%.0f roles=%s/%s/%s texture=%s mask=%s viewport=%d" % [
+		"puddle=%.2f ripple_world_px=%.2f screen_scale=%s zoom_bound=%s scale=%s speed=%.2f vertical=%.2f alpha=%.2f reflection=%s noise=%s viewport=%d" % [
 			puddle_reflection_strength,
-			reflection_distortion,
-			wave_strength,
-			fade_strength,
+			ripple_world_px,
+			str(ripple_screen_scale),
+			str(ripple_scale_follows_zoom),
+			str(ripple_scale),
+			ripple_speed,
+			ripple_vertical_ratio,
 			surface_max_alpha,
-			highlight_radius,
-			highlight_fine_radius,
-			reflection_radius,
+			str(reflection_texture != null),
 			rain_noise_texture.resource_path.get_file() \
 				if rain_noise_texture != null else "null",
-			highlight_texture.resource_path.get_file() \
-				if highlight_texture != null else "null",
-			reflection_noise_texture.resource_path.get_file() \
-				if reflection_noise_texture != null else "null",
-			str(reflection_texture != null),
-			highlight_mask_texture.resource_path.get_file() \
-				if highlight_mask_texture != null else "null",
 			spring.rain_reflection_viewport.render_target_update_mode,
 		])
 	failed += _check(
-		"冰面高光噪波保持完整像素尺寸与无缝连接",
+		"水下地面焦散使用自制彩色纹理与双反向Panner",
+		caustic_texture != null
+			and caustic_texture.resource_path.ends_with(
+				"water_caustic_texture.png")
+			and caustic_image != null
+			and caustic_image.get_size() == Vector2i(512, 512)
+			and is_equal_approx(bed_caustic_enabled, 1.0)
+			and surface_caustic_enabled < 0.5
+			and is_equal_approx(caustic_scale, 220.0)
+			and is_equal_approx(
+				caustic_vertical_scale,
+				0.7071067811865476)
+			and caustic_offset.is_equal_approx(Vector2(0.0, 8.0))
+			and is_equal_approx(caustic_strength, 1.0)
+			and is_equal_approx(caustic_opacity_multiplier, 0.5)
+			and caustic_speed_a.is_equal_approx(Vector2(0.018, 0.011))
+			and caustic_speed_b.is_equal_approx(Vector2(0.013, 0.016))
+			and caustic_audit.get("generator", "") == \
+				"res://tools/generate_water_caustic_field.gd"
+			and caustic_audit.get("license", "") == \
+				"Original project-generated texture"
+			and caustic_audit.get("runtime_motion", "") == \
+				"two opposite panners combined with min()"
+			and is_equal_approx(
+				float(caustic_audit.get(
+					"rgb_dispersion_pixels",
+					0.0)),
+				2.0)
+			and is_equal_approx(
+				float(caustic_audit.get(
+					"junction_glow_strength",
+					0.0)),
+				0.82)
+			and tile_shader_source.contains(
+				"buildable_water_caustic_texture")
+			and tile_shader_source.contains(
+				"buildable_water_caustic_speed_a")
+			and tile_shader_source.contains(
+				"buildable_water_caustic_speed_b")
+			and tile_shader_source.contains(
+				"vec3 caustic = min(caustic_a, caustic_b)")
+			and tile_shader_source.contains(
+				"buildable_water_caustic_offset_px")
+			and tile_shader_source.contains(
+				"buildable_water_caustic_vertical_scale")
+			and tile_shader_source.contains(
+				"buildable_water_caustic_light(")
+			and tile_shader_source.contains(
+				"reflection_luminance")
+			and tile_shader_source.contains(
+				"lamp_luminance")
+			and tile_shader_source.contains(
+				"reflection_visibility")
+			and tile_shader_source.contains(
+				"cloud_caustic_attenuation")
+			and tile_shader_source.contains(
+				"cloud_occlusion * cloud_shadow_direct_strength")
+			and tile_shader_source.contains(
+				"caustic_lamp_visibility")
+			and tile_shader_source.contains(
+				"moon_ambient_luminance")
+			and tile_shader_source.contains(
+				"moon_ambient_gate")
+			and tile_shader_source.contains(
+				"moon_cloud_attenuation")
+			and tile_shader_source.contains(
+				"moon_ambient_visibility")
+			and tile_shader_source.contains(
+				"sky_reflect_moon_visibility")
+			and tile_shader_source.contains(
+				"* water_brightness")
+			and tile_shader_source.contains(
+				"buildable_water_caustic_opacity_multiplier")
+			and tile_shader_source.contains(
+				"buildable_water_surface_only < 0.5")
+			and tile_shader_source.contains(
+				"smoothstep(0.02, 0.98, base.a)")
+			and tile_shader_source.contains(
+				"brown_surface_mask")
+			and tile_shader_source.contains(
+				"lit += caustic_light")
+			and not tile_shader_source.contains(
+				"buildable_water_caustic_atlas_texture")
+			and not tile_shader_source.contains(
+				"buildable_water_bed_caustic"),
+		"texture=%s size=%s enabled=bed%.0f/surface%.0f scale=%.0f y_scale=%.4f offset=%s strength=%.2f opacity_mul=%.2f speed_a=%s speed_b=%s" % [
+			caustic_texture.resource_path.get_file() \
+				if caustic_texture != null else "null",
+			str(Vector2i(
+				caustic_image.get_width(),
+				caustic_image.get_height())) \
+					if caustic_image != null else "null",
+			bed_caustic_enabled,
+			surface_caustic_enabled,
+			caustic_scale,
+			caustic_vertical_scale,
+			str(caustic_offset),
+			caustic_strength,
+			caustic_opacity_multiplier,
+			str(caustic_speed_a),
+			str(caustic_speed_b),
+		])
+	var reflection_probe := Sprite2D.new()
+	var reflection_light_root_excluded := false
+	if spring._lamp_overlay_root != null:
+		spring._lamp_overlay_root.add_child(reflection_probe)
+		reflection_light_root_excluded = \
+			spring._rain_reflection_excludes(reflection_probe)
+		reflection_probe.queue_free()
+	else:
+		reflection_probe.queue_free()
+	failed += _check(
+		"路灯地面光池与灯头辉光不进入水面反射",
+		spring._lamp_overlay_root != null
+			and bool(spring._lamp_overlay_root.get_meta(
+				"exclude_rain_reflection",
+				false))
+			and reflection_light_root_excluded,
+		"light_root=%s excluded=%s" % [
+			str(spring._lamp_overlay_root != null),
+			str(reflection_light_root_excluded),
+		])
+	failed += _check(
+		"雨坑形状噪声保持压缩尺寸与无缝采样",
 		rain_noise_image != null
-			and highlight_image != null
-			and reflection_noise_image != null
 			and rain_noise_image.get_width() == 512
 			and rain_noise_image.get_height() == 362
-			and highlight_texture == surface_material.get_shader_parameter(
-				"buildable_water_static_ice_texture")
-			and highlight_image.get_width() == 768
-			and highlight_image.get_height() == 896
-			and reflection_noise_image.get_width() == 768
-			and reflection_noise_image.get_height() == 896
 			and not noise_audit.is_empty()
 			and not bool(noise_audit.get("cropped", true))
 			and is_equal_approx(
 				float(noise_audit.get("height_scale", 0.0)),
-				1.0 / sqrt(2.0))
-			and is_equal_approx(highlight_static, 1.0),
-		"sizes=%s/%s/%s audit=%s" % [
+				1.0 / sqrt(2.0)),
+		"size=%s audit=%s" % [
 			str(Vector2i(
 				rain_noise_image.get_width(),
 				rain_noise_image.get_height())) if rain_noise_image != null else "null",
-			str(Vector2i(
-				highlight_image.get_width(),
-				highlight_image.get_height())) if highlight_image != null else "null",
-			str(Vector2i(
-				reflection_noise_image.get_width(),
-				reflection_noise_image.get_height())) \
-					if reflection_noise_image != null else "null",
 			JSON.stringify(noise_audit),
 		])
 	var sky_cloud_texture := surface_material.get_shader_parameter(
 		"sky_reflect_cloud_texture") as Texture2D
-	var sky_wave_texture := surface_material.get_shader_parameter(
-		"sky_reflect_wave_texture") as Texture2D
+	var sky_ripple_texture := surface_material.get_shader_parameter(
+		"sky_reflect_ripple_texture") as Texture2D
+	var sky_ripple_scale := surface_material.get_shader_parameter(
+		"sky_reflect_ripple_scale_px") as Vector2
+	var sky_wave_world_px := float(surface_material.get_shader_parameter(
+		"sky_reflect_wave_world_px"))
+	var sky_wave_screen_scale := surface_material.get_shader_parameter(
+		"sky_reflect_wave_screen_scale") as Vector2
+	var sky_ripple_speed := float(surface_material.get_shader_parameter(
+		"sky_reflect_ripple_speed"))
+	var sky_ripple_vertical := float(surface_material.get_shader_parameter(
+		"sky_reflect_ripple_vertical_ratio"))
 	var shared_sky_sources_ok := true
 	for shader_path in [
 		"res://shaders/lighting_v2/spring_tile.gdshader",
@@ -518,11 +640,17 @@ func _run_checks() -> void:
 	failed += _check(
 		"所有动态水面共用天空四段渐变、云场和波纹参数",
 		sky_cloud_texture != null
-			and sky_wave_texture != null
 			and sky_cloud_texture.resource_path.ends_with(
 				"fog_density.png")
-			and sky_wave_texture.resource_path.ends_with(
-				"ice_surface_cracked.png")
+			and sky_ripple_texture != null
+			and sky_ripple_texture.resource_path.ends_with(
+				"water_wave_noise.png")
+			and sky_ripple_scale.is_equal_approx(Vector2(900.0, 420.0))
+			and is_equal_approx(sky_ripple_speed, 0.85)
+			and is_equal_approx(sky_ripple_vertical, 0.035)
+			and is_equal_approx(sky_wave_world_px, 12.0)
+			and sky_wave_screen_scale.is_equal_approx(
+				ripple_screen_scale)
 			and float(surface_material.get_shader_parameter(
 				"sky_reflect_strength")) > 0.0
 			and float(surface_material.get_shader_parameter(
@@ -545,11 +673,16 @@ func _run_checks() -> void:
 			and surface_material.get_shader_parameter(
 				"sky_reflect_moon_position") is Vector2
 			and shared_sky_sources_ok,
-		"cloud=%s wave=%s shared=%s object_overlay=%s channel=%.2f deep=%.2f shallow=%.2f snowmelt=%.2f" % [
+		"cloud=%s ripple=%s/%s/%.2f/%.2f world_px=%.2f screen_scale=%s shared=%s object_overlay=%s channel=%.2f deep=%.2f shallow=%.2f snowmelt=%.2f" % [
 			sky_cloud_texture.resource_path.get_file() \
 				if sky_cloud_texture != null else "null",
-			sky_wave_texture.resource_path.get_file() \
-				if sky_wave_texture != null else "null",
+			sky_ripple_texture.resource_path.get_file() \
+				if sky_ripple_texture != null else "null",
+			str(sky_ripple_scale),
+			sky_ripple_speed,
+			sky_ripple_vertical,
+			sky_wave_world_px,
+			str(sky_wave_screen_scale),
 			str(shared_sky_sources_ok),
 			str(spring.rain_reflection_viewport.transparent_bg
 				and not spring.rain_reflection_sky_rect.visible),
@@ -755,6 +888,12 @@ func _run_checks() -> void:
 			"buildable_water_static_ice_y_compression"))
 	var bed_static_ice_flag := float(bed_material.get_shader_parameter(
 		"buildable_water_static_ice"))
+	var winter_bed_caustic_enabled := float(
+		bed_material.get_shader_parameter(
+			"buildable_water_caustic_enabled"))
+	var winter_surface_caustic_enabled := float(
+		surface_material.get_shader_parameter(
+			"buildable_water_caustic_enabled"))
 	var static_ice_image := static_ice_texture.get_image() \
 		if static_ice_texture != null else null
 	var ice_surface_audit_value: Variant = JSON.parse_string(
@@ -782,6 +921,8 @@ func _run_checks() -> void:
 		"冬季像素冰面仅覆盖水面材质遮罩",
 		is_equal_approx(static_ice_flag, 1.0)
 			and bed_static_ice_flag < 0.5
+			and winter_bed_caustic_enabled < 0.5
+			and winter_surface_caustic_enabled < 0.5
 			and static_ice_texture != null
 			and static_ice_texture.resource_path.ends_with(
 				"ice_surface_cracked.png")
@@ -801,9 +942,11 @@ func _run_checks() -> void:
 				0.0)) > 0.05
 			and tile_shader_source.contains(
 				"buildable_water_static_ice_texture"),
-		"surface=%.1f bed=%.1f texture=%s size=%s squash=%.5f grid=%s seam=%.5f" % [
+		"surface=%.1f bed=%.1f caustic=%.1f/%.1f texture=%s size=%s squash=%.5f grid=%s seam=%.5f" % [
 			static_ice_flag,
 			bed_static_ice_flag,
+			winter_bed_caustic_enabled,
+			winter_surface_caustic_enabled,
 			static_ice_texture.resource_path.get_file() \
 				if static_ice_texture != null else "null",
 			str(Vector2i(
@@ -1016,20 +1159,6 @@ func _hold_for_capture() -> void:
 		error_string(sky_capture_error),
 	])
 	spring.set_process(false)
-	var highlight_strength_backup := float(
-		sky_material.get_shader_parameter(
-			"buildable_water_highlight_fade_strength"))
-	sky_material.set_shader_parameter(
-		"buildable_water_highlight_fade_strength",
-		0.0)
-	await get_tree().process_frame
-	await RenderingServer.frame_post_draw
-	var no_highlight_image := get_viewport().get_texture().get_image()
-	no_highlight_image.save_png(
-		"%s/sky_reflection_cloud_no_highlight.png" % out_dir)
-	sky_material.set_shader_parameter(
-		"buildable_water_highlight_fade_strength",
-		highlight_strength_backup)
 	sky_material.set_shader_parameter(
 		"sky_reflect_cloud_strength",
 		0.0)
@@ -1040,7 +1169,7 @@ func _hold_for_capture() -> void:
 	await RenderingServer.frame_post_draw
 	var no_cloud_image := get_viewport().get_texture().get_image()
 	no_cloud_image.save_png(
-		"%s/sky_reflection_no_cloud_highlight.png" % out_dir)
+		"%s/sky_reflection_no_cloud.png" % out_dir)
 	spring.set_process(true)
 	if sky_material != null:
 		print("[water-check] sky uniform cloud=%.2f coverage=%.2f strength=%.2f zenith=%s horizon=%s moon=%.2f pos=%s stars=%.2f" % [
@@ -1122,6 +1251,41 @@ func _hold_for_capture() -> void:
 		clear_capture_path,
 		error_string(clear_capture_error),
 	])
+	if capture_water_bed:
+		var surface_was_visible := world.water_surface_overlay.visible
+		var bed_material := world.water_overlay.material as ShaderMaterial
+		var bed_debug_before := int(bed_material.get_shader_parameter(
+			"debug_mode")) if bed_material != null else 0
+		world.water_surface_overlay.visible = false
+		if bed_material != null:
+			bed_material.set_shader_parameter("debug_mode", 17)
+		for _index in range(2):
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var caustic_image := get_viewport().get_texture().get_image()
+		var caustic_capture_path := "%s/water_bed_caustic.png" % out_dir
+		var caustic_capture_error := caustic_image.save_png(
+			caustic_capture_path)
+		print("[water-check] 水下地面焦散调试截图 -> %s (%s)" % [
+			caustic_capture_path,
+			error_string(caustic_capture_error),
+		])
+		await get_tree().create_timer(0.6).timeout
+		await RenderingServer.frame_post_draw
+		var caustic_motion_image := get_viewport().get_texture().get_image()
+		var caustic_motion_path := \
+			"%s/water_bed_caustic_after.png" % out_dir
+		var caustic_motion_error := caustic_motion_image.save_png(
+			caustic_motion_path)
+		print("[water-check] 水下地面焦散局部变化截图 -> %s (%s)" % [
+			caustic_motion_path,
+			error_string(caustic_motion_error),
+		])
+		if bed_material != null:
+			bed_material.set_shader_parameter(
+				"debug_mode",
+				bed_debug_before)
+		world.water_surface_overlay.visible = surface_was_visible
 	if capture_winter:
 		await RenderingServer.frame_post_draw
 		var image := get_viewport().get_texture().get_image()

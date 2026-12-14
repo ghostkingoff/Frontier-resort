@@ -33,24 +33,28 @@ const WEATHER_NOISE_TEXTURE := preload(
 	"res://art/generated/lighting_v2/fog_density.png")
 const PUDDLE_SHAPE_NOISE_TEXTURE := preload(
 	"res://art/generated/water_channel_runtime/puddle_shape_noise.png")
-const WATER_HIGHLIGHT_NOISE_TEXTURE := preload(
-	"res://art/generated/water_channel_runtime/water_highlight_flipbook.png")
-const WATER_REFLECTION_NOISE_TEXTURE := preload(
-	"res://art/generated/water_channel_runtime/water_reflection_noise.png")
+const WATER_WAVE_NOISE_TEXTURE := preload(
+	"res://art/generated/water_channel_runtime/water_wave_noise.png")
+const WATER_CAUSTIC_TEXTURE := preload(
+	"res://art/generated/water_channel_runtime/water_caustic_texture.png")
 const WATER_FILL_MASK_TEXTURE := preload(
 	"res://art/generated/water_channel_runtime/water_fill_mask_atlas.png")
 const WATER_STATIC_ICE_TEXTURE := preload(
 	"res://art/generated/water_channel_runtime/ice_surface_cracked.png")
 const BUILDABLE_WATER_SURFACE_ALPHA := 1.0
 const BUILDABLE_WATER_SURFACE_MAX_ALPHA := 0.8
-const BUILDABLE_WATER_REFLECTION_DISTORTION := 0.022
-const BUILDABLE_WATER_WAVE_STRENGTH := 0.13
-const BUILDABLE_WATER_HIGHLIGHT_FADE_STRENGTH := 0.48
-const BUILDABLE_WATER_HIGHLIGHT_RADIUS_PX := 320.0
-const BUILDABLE_WATER_HIGHLIGHT_FINE_RADIUS_PX := 145.0
-const BUILDABLE_WATER_REFLECTION_RADIUS_PX := 320.0
-const BUILDABLE_WATER_HIGHLIGHT_FRAME_GRID := Vector2(4.0, 4.0)
-const BUILDABLE_WATER_HIGHLIGHT_MORPH_RATE := 10.0
+const BUILDABLE_WATER_RIPPLE_WORLD_PX := 6.0
+const BUILDABLE_WATER_RIPPLE_SCALE_PX := Vector2(900.0, 420.0)
+const BUILDABLE_WATER_RIPPLE_SPEED := 0.85
+const BUILDABLE_WATER_RIPPLE_VERTICAL_RATIO := 0.035
+const SKY_REFLECT_WAVE_WORLD_PX := 12.0
+const BUILDABLE_WATER_CAUSTIC_SCALE_PX := 220.0
+const BUILDABLE_WATER_CAUSTIC_VERTICAL_SCALE := 0.7071067811865476
+const BUILDABLE_WATER_CAUSTIC_OFFSET_PX := Vector2(0.0, 8.0)
+const BUILDABLE_WATER_CAUSTIC_SPEED_A := Vector2(0.018, 0.011)
+const BUILDABLE_WATER_CAUSTIC_SPEED_B := Vector2(0.013, 0.016)
+const BUILDABLE_WATER_CAUSTIC_STRENGTH := 1.0
+const BUILDABLE_WATER_CAUSTIC_OPACITY_MULTIPLIER := 0.5
 const SNOW_COVER_TEXTURE := preload(
 	"res://art/generated/lighting_v2/snow_coverage.png")
 const WINDOW_TEXTURE_SIZE := 64
@@ -660,6 +664,8 @@ func _setup_ground_materials() -> void:
 		0.08,
 		0.72,
 		0.0)
+	water_bed.set_meta("buildable_water_bed_caustic", true)
+	_set_buildable_water_parameters(water_bed)
 	water_surface.set_meta("buildable_water_overlay", true)
 	water_surface.set_meta("buildable_water_surface_only", true)
 	_set_buildable_water_parameters(water_surface)
@@ -848,6 +854,7 @@ func _create_lamp_overlay_root() -> void:
 	var parent: Node = world
 	_lamp_overlay_root = Node2D.new()
 	_lamp_overlay_root.name = "LampGroundOverlays"
+	_lamp_overlay_root.set_meta("exclude_rain_reflection", true)
 	if parent != null:
 		parent.add_child(_lamp_overlay_root)
 	_lamp_overlay_root.z_index = 20
@@ -1482,6 +1489,9 @@ func _reflection_sprite_bottom_offset(
 func _rain_reflection_excludes(source: Sprite2D) -> bool:
 	var node: Node = source
 	while node != null and node != world:
+		if node.has_meta("exclude_rain_reflection") \
+				and bool(node.get_meta("exclude_rain_reflection")):
+			return true
 		if node == world.map_layer_root or node == world.ground_sort:
 			return true
 		node = node.get_parent()
@@ -2216,6 +2226,7 @@ func _ensure_lamp_glow(building: Building) -> void:
 		"street_lamp_lighting", {})
 	var glow := Sprite2D.new()
 	glow.name = "NewLightingLampGlow"
+	glow.set_meta("exclude_rain_reflection", true)
 	glow.texture = radial_texture
 	var head: Array = lamp_config.get("head_local", [15.5, -25.5])
 	glow.position = Vector2(float(head[0]), float(head[1]))
@@ -2255,6 +2266,7 @@ func _ensure_lamp_ground_overlay(building: Building) -> Sprite2D:
 		return null
 	var overlay := Sprite2D.new()
 	overlay.name = "CachedLampGroundLight"
+	overlay.set_meta("exclude_rain_reflection", true)
 	overlay.texture = radial_texture
 	overlay.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	overlay.z_index = 0
@@ -4037,8 +4049,20 @@ func _set_sky_reflection_parameters(material: ShaderMaterial) -> void:
 		WEATHER_NOISE_TEXTURE)
 	_set_cached_shader_parameter(
 		material,
-		"sky_reflect_wave_texture",
-		WATER_STATIC_ICE_TEXTURE)
+		"sky_reflect_ripple_texture",
+		WATER_WAVE_NOISE_TEXTURE)
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_ripple_scale_px",
+		BUILDABLE_WATER_RIPPLE_SCALE_PX)
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_ripple_speed",
+		BUILDABLE_WATER_RIPPLE_SPEED)
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_ripple_vertical_ratio",
+		BUILDABLE_WATER_RIPPLE_VERTICAL_RATIO)
 	_set_cached_shader_parameter(
 		material,
 		"sky_reflect_zenith_color",
@@ -4105,8 +4129,12 @@ func _set_sky_reflection_parameters(material: ShaderMaterial) -> void:
 		float(state.get("reflection_blur", 0.35)))
 	_set_cached_shader_parameter(
 		material,
-		"sky_reflect_wave_distortion",
-		float(state.get("wave_distortion", 0.04)))
+		"sky_reflect_wave_world_px",
+		SKY_REFLECT_WAVE_WORLD_PX)
+	_set_cached_shader_parameter(
+		material,
+		"sky_reflect_wave_screen_scale",
+		_water_ripple_screen_scale())
 	_set_cached_shader_parameter(
 		material,
 		"sky_reflect_horizon_boost",
@@ -6147,6 +6175,9 @@ func _set_buildable_water_parameters(material: ShaderMaterial) -> void:
 	var is_surface_only := bool(material.get_meta(
 		"buildable_water_surface_only",
 		false))
+	var is_bed_caustic := bool(material.get_meta(
+		"buildable_water_bed_caustic",
+		false))
 	var winter_ice_active := world.has_method("is_winter_ice_enabled") \
 		and bool(world.call("is_winter_ice_enabled"))
 	var grid_value: Variant = world.get("grid_size")
@@ -6156,23 +6187,38 @@ func _set_buildable_water_parameters(material: ShaderMaterial) -> void:
 		"buildable_water_field_texture",
 		field_texture)
 	material.set_shader_parameter(
-		"buildable_water_highlight_texture",
-		WATER_STATIC_ICE_TEXTURE)
-	material.set_shader_parameter(
-		"buildable_water_highlight_mask_texture",
-		WATER_REFLECTION_NOISE_TEXTURE)
-	material.set_shader_parameter(
-		"buildable_water_highlight_static",
-		1.0)
-	material.set_shader_parameter(
-		"buildable_water_reflection_noise_texture",
-		WATER_STATIC_ICE_TEXTURE)
-	material.set_shader_parameter(
 		"buildable_water_fill_mask_texture",
 		WATER_FILL_MASK_TEXTURE)
 	material.set_shader_parameter(
 		"buildable_water_static_ice_texture",
 		WATER_STATIC_ICE_TEXTURE)
+	material.set_shader_parameter(
+		"buildable_water_caustic_texture",
+		WATER_CAUSTIC_TEXTURE)
+	material.set_shader_parameter(
+		"buildable_water_caustic_enabled",
+		1.0 if is_bed_caustic and not winter_ice_active else 0.0)
+	material.set_shader_parameter(
+		"buildable_water_caustic_scale_px",
+		BUILDABLE_WATER_CAUSTIC_SCALE_PX)
+	material.set_shader_parameter(
+		"buildable_water_caustic_vertical_scale",
+		BUILDABLE_WATER_CAUSTIC_VERTICAL_SCALE)
+	material.set_shader_parameter(
+		"buildable_water_caustic_offset_px",
+		BUILDABLE_WATER_CAUSTIC_OFFSET_PX)
+	material.set_shader_parameter(
+		"buildable_water_caustic_speed_a",
+		BUILDABLE_WATER_CAUSTIC_SPEED_A)
+	material.set_shader_parameter(
+		"buildable_water_caustic_speed_b",
+		BUILDABLE_WATER_CAUSTIC_SPEED_B)
+	material.set_shader_parameter(
+		"buildable_water_caustic_strength",
+		BUILDABLE_WATER_CAUSTIC_STRENGTH)
+	material.set_shader_parameter(
+		"buildable_water_caustic_opacity_multiplier",
+		BUILDABLE_WATER_CAUSTIC_OPACITY_MULTIPLIER)
 	material.set_shader_parameter(
 		"buildable_water_static_ice",
 		1.0 if is_surface_only and winter_ice_active else 0.0)
@@ -6192,29 +6238,20 @@ func _set_buildable_water_parameters(material: ShaderMaterial) -> void:
 		"water_surface_max_alpha",
 		BUILDABLE_WATER_SURFACE_MAX_ALPHA)
 	material.set_shader_parameter(
-		"buildable_water_reflection_distortion",
-		BUILDABLE_WATER_REFLECTION_DISTORTION)
+		"buildable_water_ripple_world_px",
+		BUILDABLE_WATER_RIPPLE_WORLD_PX)
 	material.set_shader_parameter(
-		"buildable_water_wave_strength",
-		BUILDABLE_WATER_WAVE_STRENGTH)
+		"buildable_water_ripple_screen_scale",
+		_water_ripple_screen_scale())
 	material.set_shader_parameter(
-		"buildable_water_highlight_fade_strength",
-		BUILDABLE_WATER_HIGHLIGHT_FADE_STRENGTH)
+		"buildable_water_ripple_scale_px",
+		BUILDABLE_WATER_RIPPLE_SCALE_PX)
 	material.set_shader_parameter(
-		"buildable_water_highlight_radius_px",
-		BUILDABLE_WATER_HIGHLIGHT_RADIUS_PX)
+		"buildable_water_ripple_speed",
+		BUILDABLE_WATER_RIPPLE_SPEED)
 	material.set_shader_parameter(
-		"buildable_water_highlight_fine_radius_px",
-		BUILDABLE_WATER_HIGHLIGHT_FINE_RADIUS_PX)
-	material.set_shader_parameter(
-		"buildable_water_reflection_radius_px",
-		BUILDABLE_WATER_REFLECTION_RADIUS_PX)
-	material.set_shader_parameter(
-		"buildable_water_highlight_frame_grid",
-		BUILDABLE_WATER_HIGHLIGHT_FRAME_GRID)
-	material.set_shader_parameter(
-		"buildable_water_highlight_morph_rate",
-		BUILDABLE_WATER_HIGHLIGHT_MORPH_RATE)
+		"buildable_water_ripple_vertical_ratio",
+		BUILDABLE_WATER_RIPPLE_VERTICAL_RATIO)
 	material.set_shader_parameter(
 		"buildable_water_grid_size_cells",
 		Vector2(float(grid.x), float(grid.y)))
@@ -6231,6 +6268,20 @@ func _set_buildable_water_parameters(material: ShaderMaterial) -> void:
 	material.set_shader_parameter(
 		"buildable_water_time_seconds",
 		_water_time)
+
+
+func _water_ripple_screen_scale() -> Vector2:
+	var viewport_size := get_viewport().get_visible_rect().size
+	var zoom := camera.zoom if camera != null else Vector2.ONE
+	return _water_ripple_screen_scale_for(zoom, viewport_size)
+
+
+func _water_ripple_screen_scale_for(
+		zoom: Vector2,
+		viewport_size: Vector2) -> Vector2:
+	return Vector2(
+		zoom.x / maxf(viewport_size.x, 1.0),
+		zoom.y / maxf(viewport_size.y, 1.0))
 
 
 func _shadow_state_key(
