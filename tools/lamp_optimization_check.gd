@@ -110,6 +110,37 @@ func _ready() -> void:
 		0.0,
 		23.0,
 		true)
+	var actor_env_material := spring.actor_world_light_material
+	var actor_env_ok: bool = is_equal_approx(
+			float(actor_env_material.get_shader_parameter("exposure")),
+			float(spring.player_material.get_shader_parameter("exposure"))) \
+		and is_equal_approx(
+			float(actor_env_material.get_shader_parameter("sky_energy")),
+			float(spring.player_material.get_shader_parameter("sky_energy"))) \
+		and is_equal_approx(
+			float(actor_env_material.get_shader_parameter("bounce_energy")),
+			float(spring.player_material.get_shader_parameter(
+				"bounce_energy"))) \
+		and is_equal_approx(
+			float(actor_env_material.get_shader_parameter("sun_energy")),
+			float(spring.player_material.get_shader_parameter("sun_energy"))) \
+		and actor_env_material.get_shader_parameter("sky_color") \
+			== spring.player_material.get_shader_parameter("sky_color") \
+		and actor_env_material.get_shader_parameter("bounce_color") \
+			== spring.player_material.get_shader_parameter("bounce_color") \
+		and actor_env_material.get_shader_parameter("sun_direction") \
+			== spring.player_material.get_shader_parameter("sun_direction")
+	var actor_night_exposure := float(
+		actor_env_material.get_shader_parameter("exposure"))
+	var actor_night_sky_energy := float(
+		actor_env_material.get_shader_parameter("sky_energy"))
+	var actor_night_bounce_energy := float(
+		actor_env_material.get_shader_parameter("bounce_energy"))
+	actor_env_ok = actor_env_ok \
+		and actor_night_exposure > 0.05 \
+		and actor_night_exposure < 0.20 \
+		and actor_night_sky_energy <= 0.01 \
+		and actor_night_bounce_energy <= 0.01
 	var lamp_surface := lamps[0].wall_texture.material as ShaderMaterial
 	var surface_lights_ok := lamp_surface != null \
 		and int(lamp_surface.get_shader_parameter(
@@ -139,8 +170,132 @@ func _ready() -> void:
 	spring._update_lamp_state(23.0, 0.0)
 	spring._sync_actor_proxies()
 	spring._sync_actor_2d_lamp_shadows()
-	var actor_light_ok := probe_sprite.material \
-		== spring.actor_world_light_material
+	var probe_material := probe_sprite.material as ShaderMaterial
+	var probe_material_entry: Dictionary = \
+		spring.actor_world_light_actor_entries.get(probe_actor, {})
+	var actor_light_ok: bool = probe_material != null \
+		and probe_material != spring.actor_world_light_material \
+		and probe_material.shader == spring.actor_world_light_material.shader \
+		and probe_material_entry.get("template") \
+			== spring.actor_world_light_material \
+		and probe_material.get_shader_parameter("sun_shadow_texture") \
+			== spring.rig.get_sun_texture() \
+		and probe_material.get_shader_parameter(
+			"detail_sun_shadow_texture") \
+			== spring.rig.get_detail_sun_texture() \
+		and probe_material.get_shader_parameter(
+			"cloud_shadow_noise_texture") != null \
+		and probe_material.get_shader_parameter(
+			"self_shadow_world_rect") \
+			== spring._player_surface_world_rect(probe_sprite) \
+		and bool(probe_material.get_shader_parameter(
+			"ignore_self_projected_shadow"))
+	var actor_normal_ok: bool = \
+		spring.actor_world_light_normal_materials.size() == 4 \
+		and spring.actor_world_light_materials.size() == 5 \
+		and not bool(spring.actor_world_light_material.get_shader_parameter(
+			"use_normal_map")) \
+		and is_zero_approx(float(
+			spring.actor_world_light_material.get_shader_parameter(
+				"specular_strength")))
+	var normal_probe_specs: Array[Dictionary] = [
+		{
+			"walk": "res://art/characters/customers/guestman1/walk.png",
+			"walk_n": "res://art/characters/customers/guestman1/walk_n.png",
+			"walk_o": "res://art/characters/customers/guestman1/walk_o.png",
+			"walk_s": "res://art/characters/customers/guestman1/walk_s.png",
+			"idle": "res://art/characters/customers/guestman1/idle.png",
+			"idle_n": "res://art/characters/customers/guestman1/idle_n.png",
+			"idle_o": "res://art/characters/customers/guestman1/idle_o.png",
+			"idle_s": "res://art/characters/customers/guestman1/idle_s.png",
+			"idle_rows": 1,
+			"offset": Vector2(-20.0, 0.0),
+		},
+		{
+			"walk": "res://art/characters/player/star2a/walk.png",
+			"walk_n": "res://art/characters/player/star2a/walk_n.png",
+			"walk_o": "res://art/characters/player/star2a/walk_o.png",
+			"walk_s": "res://art/characters/player/star2a/walk_s.png",
+			"idle": "res://art/characters/player/star2a/idle.png",
+			"idle_n": "res://art/characters/player/star2a/idle_n.png",
+			"idle_o": "res://art/characters/player/star2a/idle_o.png",
+			"idle_s": "res://art/characters/player/star2a/idle_s.png",
+			"idle_rows": 2,
+			"offset": Vector2(20.0, 0.0),
+		},
+	]
+	for spec in normal_probe_specs:
+		var normal_actor := Node2D.new()
+		normal_actor.name = "ActorNormalProbe"
+		normal_actor.add_to_group("customers")
+		var normal_sprite := Sprite2D.new()
+		normal_sprite.name = "Sprite"
+		normal_sprite.texture = load(str(spec["walk"])) as Texture2D
+		normal_sprite.hframes = 4
+		normal_sprite.vframes = 4
+		normal_actor.add_child(normal_sprite)
+		world.add_child(normal_actor)
+		normal_actor.global_position = center + (spec["offset"] as Vector2)
+		spring._sync_actor_proxies()
+		var walk_material := normal_sprite.material as ShaderMaterial
+		var normal_actor_entry: Dictionary = \
+			spring.actor_world_light_actor_entries.get(normal_actor, {})
+		var expected_walk_material := \
+			spring.actor_world_light_normal_materials.get(
+				spec["walk"]) as ShaderMaterial
+		var walk_normal := walk_material.get_shader_parameter(
+			"normal_texture") as Texture2D
+		var walk_occlusion := walk_material.get_shader_parameter(
+			"occlusion_texture") as Texture2D
+		var walk_specular := walk_material.get_shader_parameter(
+			"specular_texture") as Texture2D
+		actor_normal_ok = actor_normal_ok \
+			and walk_material != null \
+			and walk_material != expected_walk_material \
+			and normal_actor_entry.get("template") == expected_walk_material \
+			and walk_material != spring.actor_world_light_material \
+			and bool(walk_material.get_shader_parameter("use_normal_map")) \
+			and walk_normal != null \
+			and walk_normal.resource_path == str(spec["walk_n"]) \
+			and walk_occlusion != null \
+			and walk_occlusion.resource_path == str(spec["walk_o"]) \
+			and walk_specular != null \
+			and walk_specular.resource_path == str(spec["walk_s"]) \
+			and is_equal_approx(
+				float(walk_material.get_shader_parameter(
+					"specular_strength")),
+				0.42) \
+			and walk_material.get_shader_parameter("sun_shadow_texture") \
+				== spring.rig.get_sun_texture() \
+			and walk_material.get_shader_parameter(
+				"self_shadow_world_rect") \
+				== spring._player_surface_world_rect(normal_sprite)
+		normal_sprite.texture = load(str(spec["idle"])) as Texture2D
+		normal_sprite.vframes = int(spec["idle_rows"])
+		spring._sync_actor_proxies()
+		var idle_material := normal_sprite.material as ShaderMaterial
+		var expected_idle_material := \
+			spring.actor_world_light_normal_materials.get(
+				spec["idle"]) as ShaderMaterial
+		var idle_normal := idle_material.get_shader_parameter(
+			"normal_texture") as Texture2D
+		var idle_occlusion := idle_material.get_shader_parameter(
+			"occlusion_texture") as Texture2D
+		var idle_specular := idle_material.get_shader_parameter(
+			"specular_texture") as Texture2D
+		actor_normal_ok = actor_normal_ok \
+			and idle_material == walk_material \
+			and normal_actor_entry.get("template") \
+				== expected_idle_material \
+			and idle_normal != null \
+			and idle_normal.resource_path == str(spec["idle_n"]) \
+			and idle_occlusion != null \
+			and idle_occlusion.resource_path == str(spec["idle_o"]) \
+			and idle_specular != null \
+			and idle_specular.resource_path == str(spec["idle_s"])
+		normal_actor.remove_from_group("customers")
+		world.remove_child(normal_actor)
+		normal_actor.free()
 	var actor_shadow_ok := false
 	var shadow_center := Vector2i(
 		spring.actor_shadow_texture.get_width() / 2,
@@ -313,6 +468,8 @@ func _ready() -> void:
 		and dirty_before_camera_move == false \
 		and dirty_after_camera_move == false \
 		and actor_light_ok \
+		and actor_normal_ok \
+		and actor_env_ok \
 		and actor_shadow_ok \
 		and crossfade_ok \
 		and shadow_zoom_range_ok \
@@ -327,7 +484,7 @@ func _ready() -> void:
 		and no_per_lamp_overlays \
 		and spring.rig.lamp_bake_pass != null \
 		and not spring.rig.lamp_bake_pass.is_empty()
-	print("[lamp-optimization-check] close_realtime=%d wide_realtime=%d lightmap_sprites=%d/%d lightmap=%s horizontal=%s surface_lights=%s player_gate=%s camera_dirty=%s actor_light=%s actor_shadow=%s crossfade=%s zoom_shadows=%s fade_0_5=%s day_depth=%.2f night_depth=%.2f day_cap=%.2f night_cap=%.2f day_night=%s player_shadow=%s player_priority=%s invalidate=%s geometry=%s pages=%d overlays=%d result=%s" % [
+	print("[lamp-optimization-check] close_realtime=%d wide_realtime=%d lightmap_sprites=%d/%d lightmap=%s horizontal=%s surface_lights=%s player_gate=%s camera_dirty=%s actor_light=%s actor_normal=%s actor_env=%.3f/%.3f/%.3f(%s) actor_shadow=%s crossfade=%s zoom_shadows=%s fade_0_5=%s day_depth=%.2f night_depth=%.2f day_cap=%.2f night_cap=%.2f day_night=%s player_shadow=%s player_priority=%s invalidate=%s geometry=%s pages=%d overlays=%d result=%s" % [
 		close_shadows,
 		wide_shadows,
 		lightmap_count,
@@ -338,6 +495,11 @@ func _ready() -> void:
 		str(player_gate_ok),
 		str(dirty_after_camera_move),
 		str(actor_light_ok),
+		str(actor_normal_ok),
+		actor_night_exposure,
+		actor_night_sky_energy,
+		actor_night_bounce_energy,
+		str(actor_env_ok),
 		str(actor_shadow_ok),
 		str(crossfade_ok),
 		str(shadow_zoom_range_ok),

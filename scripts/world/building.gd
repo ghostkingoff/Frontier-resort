@@ -512,7 +512,10 @@ func _make_layer_sprite(node_name: String, texture_path: String) -> Sprite2D:
 	if texture_path != "" and ResourceLoader.exists(texture_path):
 		layer_sprite.texture = load(texture_path)
 	layer_sprite.centered = false
-	layer_sprite.position = -Vector2(layer_origin)
+	var render_scale := sprite_layer_scale()
+	layer_sprite.scale = Vector2(render_scale, render_scale)
+	layer_sprite.position = sprite_layer_render_offset() \
+		- sprite_layer_source_origin() * render_scale
 	layer_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	return layer_sprite
 
@@ -546,20 +549,60 @@ func _register_global_layers() -> void:
 	_refresh_label()
 
 
+func sprite_layer_scale() -> float:
+	var layers: Dictionary = data.get("sprite_layers", {})
+	return clampf(float(layers.get("scale", 1.0)), 0.01, 8.0)
+
+
+func sprite_layer_render_offset() -> Vector2:
+	var layers: Dictionary = data.get("sprite_layers", {})
+	var offset: Array = layers.get("render_offset", [0.0, 0.0])
+	return Vector2(
+		float(offset[0]) if offset.size() > 0 else 0.0,
+		float(offset[1]) if offset.size() > 1 else 0.0)
+
+
+func sprite_layer_source_origin() -> Vector2:
+	var layers: Dictionary = data.get("sprite_layers", {})
+	var origin: Array = layers.get("origin", [])
+	if origin.size() >= 2:
+		return Vector2(float(origin[0]), float(origin[1]))
+	return Vector2(layer_origin)
+
+
+func sprite_layer_image_to_local(image_point: Vector2) -> Vector2:
+	return sprite_layer_render_offset() \
+		+ (image_point - sprite_layer_source_origin()) * sprite_layer_scale()
+
+
+func layer_visual_center_local() -> Vector2:
+	var layers: Dictionary = data.get("sprite_layers", {})
+	var bounds: Array = layers.get("visual_bounds_px", [])
+	if bounds.size() >= 4:
+		var center_image := Vector2(
+			float(bounds[0]) + float(bounds[2]) * 0.5,
+			float(bounds[1]) + float(bounds[3]) * 0.5)
+		return sprite_layer_image_to_local(center_image)
+	return Vector2(
+		float(footprint.x) * CELL * 0.5,
+		float(footprint.y) * CELL * 0.5)
+
+
 func wall_foot_offset_y() -> float:
 	var layers: Dictionary = data.get("sprite_layers", {})
 	if layers.is_empty():
 		return float(footprint.y) * CELL
-	var origin_array: Array = layers.get("origin", [0, 0])
-	var origin_y := float(origin_array[1]) \
-		if origin_array.size() > 1 else 0.0
+	var source_origin := sprite_layer_source_origin()
+	var origin_y := source_origin.y
 	var foot_y := float(layers.get(
 		"wall_foot_y_px",
 		origin_y + float(footprint.y) * CELL))
 	var wall_region: Array = layers.get("wall_region_px", [])
 	if wall_region.size() >= 4:
 		foot_y = float(wall_region[1]) + float(wall_region[3])
-	return foot_y - origin_y
+	return sprite_layer_image_to_local(Vector2(
+		source_origin.x,
+		foot_y)).y
 
 
 func _load_interior_walk_cells(cfg: Dictionary) -> void:
@@ -774,7 +817,10 @@ func _build_label() -> void:
 	label.add_theme_constant_override("outline_size", 4)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var layered_cfg: Dictionary = data.get("sprite_layers", {})
-	var label_top: float = -float(layer_origin.y) - 28.0 if not layered_cfg.is_empty() else -30.0
+	var label_top: float = (
+		sprite_layer_render_offset().y
+			+ (-sprite_layer_source_origin().y - 28.0) * sprite_layer_scale()
+	) if not layered_cfg.is_empty() else -30.0
 	label.position = Vector2(-CELL, label_top)
 	label.size = Vector2(footprint.x * CELL + CELL * 2, 28)
 	add_child(label)

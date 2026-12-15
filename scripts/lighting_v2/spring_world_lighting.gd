@@ -74,6 +74,39 @@ const LAMP_CACHED_GREEN_MIX := 0.70
 const WORLD_LAMP_LIGHTMAP_SCALE := 0.5
 const ACTOR_LIGHT_SHADER := preload(
 	"res://shaders/lighting_v2/actor_world_light.gdshader")
+const ACTOR_NORMAL_ASSET_PATHS := {
+	"res://art/characters/customers/guestman1/walk.png": {
+		"normal": "res://art/characters/customers/guestman1/walk_n.png",
+		"occlusion":
+			"res://art/characters/customers/guestman1/walk_o.png",
+		"specular":
+			"res://art/characters/customers/guestman1/walk_s.png",
+	},
+	"res://art/characters/customers/guestman1/idle.png": {
+		"normal": "res://art/characters/customers/guestman1/idle_n.png",
+		"occlusion":
+			"res://art/characters/customers/guestman1/idle_o.png",
+		"specular":
+			"res://art/characters/customers/guestman1/idle_s.png",
+	},
+	"res://art/characters/player/star2a/walk.png": {
+		"normal": "res://art/characters/player/star2a/walk_n.png",
+		"occlusion": "res://art/characters/player/star2a/walk_o.png",
+		"specular": "res://art/characters/player/star2a/walk_s.png",
+	},
+	"res://art/characters/player/star2a/idle.png": {
+		"normal": "res://art/characters/player/star2a/idle_n.png",
+		"occlusion": "res://art/characters/player/star2a/idle_o.png",
+		"specular": "res://art/characters/player/star2a/idle_s.png",
+	},
+}
+const ACTOR_NORMAL_STRENGTH := 0.65
+const ACTOR_NORMAL_XY_STRENGTH := 0.9
+const ACTOR_OCCLUSION_STRENGTH := 0.72
+const ACTOR_SPECULAR_STRENGTH := 0.42
+const ACTOR_WORLD_LAMP_GAIN := 8.0
+const ACTOR_WORLD_LAMP_COLOR_MIX := 0.18
+const ACTOR_WORLD_LAMP_GRADIENT_STEP_TEXELS := 2.0
 const LAMP_SPATIAL_CELL_PX := 256.0
 const LAMP_SPATIAL_QUERY_RADIUS_PX := 180.0
 const ACTOR_SUN_PROXY_MIN_BUDGET := 24
@@ -92,6 +125,7 @@ const ACTOR_SHADOW_NIGHT_ALPHA_CAP := 1.0
 const ACTOR_SHADOW_AMBIENT_NIGHT_THRESHOLD := 0.02
 const ACTOR_SHADOW_AMBIENT_DAY_THRESHOLD := 0.34
 const ACTOR_SHADOW_BOUNCE_AMBIENT_WEIGHT := 0.15
+const MORNING_BRIGHTEN_DURATION_HOURS := 10.0 / 60.0
 const SURFACE_PARAMETER_UPDATE_HZ := 30.0
 const SURFACE_PARAMETER_MIN_HZ := 8.0
 const SURFACE_PARAMETER_FULL_ZOOM := 1.0
@@ -136,6 +170,9 @@ var _world_lamp_lightmap_color := Color("#8dbb4d")
 var _world_lamp_lightmap_energy := 0.0
 var _lamp_spatial_candidates: Dictionary = {}
 var actor_world_light_material: ShaderMaterial
+var actor_world_light_materials: Array[ShaderMaterial] = []
+var actor_world_light_normal_materials: Dictionary = {}
+var actor_world_light_actor_entries: Dictionary = {}
 var _lamp_cache_queue: Array[Building] = []
 var _lamp_cache_baking := false
 var _lamp_realtime_alpha: Dictionary = {}
@@ -195,6 +232,11 @@ var moon_cycle
 var sky_environment
 var _current_sky_state: Dictionary = {}
 var _moon_visibility := 0.0
+var _moon_dawn_fade_remaining_hours := 0.0
+var _moon_dawn_fade_rate := 0.0
+var _last_adjusted_light_state: Dictionary = {}
+var _morning_fade_from_state: Dictionary = {}
+var _morning_brighten_remaining_hours := 0.0
 var _moon_weather_blocker := ""
 var _moon_last_phase_id := ""
 var _moon_sample_day := -1
@@ -349,6 +391,8 @@ func _process(delta: float) -> void:
 		base_state,
 		hour,
 		delta)
+	state = _morning_brighten_adjusted_state(state, delta)
+	_last_adjusted_light_state = state.duplicate(true)
 	var sun_screen: Vector3 = state.get(
 		"direct_screen_direction",
 		_sun_to_screen_direction(hour))
@@ -886,9 +930,148 @@ func _create_world_lamp_lightmap() -> void:
 
 
 func _create_actor_world_light_material() -> void:
-	actor_world_light_material = ShaderMaterial.new()
-	actor_world_light_material.shader = ACTOR_LIGHT_SHADER
-	_apply_world_lamp_lightmap_parameters(actor_world_light_material)
+	actor_world_light_materials.clear()
+	actor_world_light_normal_materials.clear()
+	actor_world_light_material = _make_actor_world_light_material(
+		null, null, null)
+	actor_world_light_materials.append(actor_world_light_material)
+	for base_path_value in ACTOR_NORMAL_ASSET_PATHS.keys():
+		var base_path := str(base_path_value)
+		var spec: Dictionary = ACTOR_NORMAL_ASSET_PATHS[base_path]
+		var normal_path := str(spec.get("normal", ""))
+		var occlusion_path := str(spec.get("occlusion", ""))
+		var specular_path := str(spec.get("specular", ""))
+		var base_texture := load(base_path) as Texture2D
+		var normal_texture := load(normal_path) as Texture2D
+		if base_texture == null or normal_texture == null \
+				or base_texture.get_size() != normal_texture.get_size():
+			continue
+		var occlusion_texture := load(
+			occlusion_path) as Texture2D
+		if occlusion_texture == null \
+				or occlusion_texture.get_size() != base_texture.get_size():
+			occlusion_texture = neutral_occlusion
+		var specular_texture := load(
+			specular_path) as Texture2D
+		if specular_texture == null \
+				or specular_texture.get_size() != base_texture.get_size():
+			specular_texture = null
+		var material := _make_actor_world_light_material(
+			normal_texture, occlusion_texture, specular_texture)
+		actor_world_light_normal_materials[base_path] = material
+		actor_world_light_materials.append(material)
+
+
+func _make_actor_world_light_material(
+		normal_texture: Texture2D,
+		occlusion_texture: Texture2D,
+		specular_texture: Texture2D) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = ACTOR_LIGHT_SHADER
+	material.set_shader_parameter(
+		"normal_texture",
+		normal_texture if normal_texture != null else neutral_normal)
+	material.set_shader_parameter(
+		"occlusion_texture",
+		occlusion_texture if occlusion_texture != null \
+			else neutral_occlusion)
+	material.set_shader_parameter(
+		"specular_texture",
+		specular_texture if specular_texture != null \
+			else neutral_specular)
+	material.set_shader_parameter(
+		"use_normal_map",
+		normal_texture != null)
+	material.set_shader_parameter(
+		"normal_strength", ACTOR_NORMAL_STRENGTH)
+	material.set_shader_parameter(
+		"normal_xy_strength", ACTOR_NORMAL_XY_STRENGTH)
+	material.set_shader_parameter(
+		"occlusion_strength", ACTOR_OCCLUSION_STRENGTH)
+	material.set_shader_parameter(
+		"specular_strength",
+		ACTOR_SPECULAR_STRENGTH
+			if normal_texture != null and specular_texture != null
+			else 0.0)
+	material.set_shader_parameter(
+		"world_lamp_gain", ACTOR_WORLD_LAMP_GAIN)
+	material.set_shader_parameter(
+		"world_lamp_color_mix", ACTOR_WORLD_LAMP_COLOR_MIX)
+	material.set_shader_parameter(
+		"world_lamp_gradient_step_texels",
+		ACTOR_WORLD_LAMP_GRADIENT_STEP_TEXELS)
+	_apply_world_lamp_lightmap_parameters(material)
+	return material
+
+
+func _actor_world_light_material_for_sprite(
+		sprite: Sprite2D) -> ShaderMaterial:
+	if sprite == null or sprite.texture == null:
+		return actor_world_light_material
+	var texture_path := sprite.texture.resource_path
+	return actor_world_light_normal_materials.get(
+		texture_path,
+		actor_world_light_material) as ShaderMaterial
+
+
+func _is_actor_world_light_material(material: Material) -> bool:
+	if not (material is ShaderMaterial):
+		return false
+	return (material as ShaderMaterial).shader == ACTOR_LIGHT_SHADER
+
+
+func _copy_actor_world_light_source_parameters(
+		target: ShaderMaterial,
+		template: ShaderMaterial) -> void:
+	if target == null or template == null:
+		return
+	target.shader = template.shader
+	for parameter_name in [
+			"normal_texture",
+			"occlusion_texture",
+			"specular_texture",
+			"use_normal_map",
+			"normal_strength",
+			"normal_xy_strength",
+			"occlusion_strength",
+			"specular_strength",
+			"world_lamp_gain",
+			"world_lamp_color_mix",
+			"world_lamp_gradient_step_texels",
+		]:
+		target.set_shader_parameter(
+			parameter_name,
+			template.get_shader_parameter(parameter_name))
+
+
+func _ensure_actor_world_light_material(
+		actor: Node2D,
+		sprite: Sprite2D) -> ShaderMaterial:
+	var template := _actor_world_light_material_for_sprite(sprite)
+	var entry: Dictionary = actor_world_light_actor_entries.get(
+		actor, {})
+	if entry.is_empty():
+		var material := template.duplicate() as ShaderMaterial
+		_copy_actor_world_light_source_parameters(material, template)
+		entry = {
+			"material": material,
+			"template": template,
+		}
+		actor_world_light_actor_entries[actor] = entry
+	var material := entry.get("material") as ShaderMaterial
+	if material == null:
+		material = template.duplicate() as ShaderMaterial
+		_copy_actor_world_light_source_parameters(material, template)
+		entry["material"] = material
+		entry["template"] = template
+	elif entry.get("template") != template:
+		_copy_actor_world_light_source_parameters(material, template)
+		entry["template"] = template
+	material.set_shader_parameter("ignore_self_projected_shadow", true)
+	material.set_shader_parameter(
+		"self_shadow_world_rect",
+		_player_surface_world_rect(sprite))
+	return material
 
 
 func _apply_world_lamp_lightmap_parameters(
@@ -1460,16 +1643,7 @@ func _rain_reflection_building_pivot_offset(building: Building) -> Vector2:
 	var layer_cfg: Dictionary = building.data.get("sprite_layers", {})
 	if layer_cfg.is_empty():
 		return pivot_offset
-	var origin_array: Array = layer_cfg.get("origin", [0, 0])
-	var origin_y := float(
-		origin_array[1]) if origin_array.size() > 1 else 0.0
-	var wall_foot_y := float(layer_cfg.get(
-		"wall_foot_y_px",
-		origin_y + float(building.footprint.y) * 32.0))
-	var wall_region: Array = layer_cfg.get("wall_region_px", [])
-	if wall_region.size() >= 4:
-		wall_foot_y = float(wall_region[1]) + float(wall_region[3])
-	pivot_offset.y = wall_foot_y - origin_y
+	pivot_offset.y = building.wall_foot_offset_y()
 	return pivot_offset
 
 
@@ -1967,7 +2141,9 @@ func _make_building_surface_material(
 		}
 		return fallback
 	var canvas: Array = layers.get("canvas", [256, 256])
-	var canvas_height := float(canvas[1])
+	var source_canvas_height := float(canvas[1])
+	var render_canvas_height := source_canvas_height \
+		* building.sprite_layer_scale()
 	var origin: Array = layers.get("origin", [0, 0])
 	var fallback_foot_y := float(origin[1]) \
 		+ float(building.footprint.y) * 32.0 - 6.0
@@ -1983,8 +2159,8 @@ func _make_building_surface_material(
 		occlusion_path,
 		true,
 		receives_projection,
-		foot_y / maxf(canvas_height, 1.0),
-		canvas_height,
+		foot_y / maxf(source_canvas_height, 1.0),
+		render_canvas_height,
 		BUILDING_NORMAL_STRENGTH,
 		0.3,
 		0.72)
@@ -2317,9 +2493,9 @@ func _prime_lamp_shadow_cache(building: Building) -> void:
 	var lamp_config: Dictionary = building.data.get(
 		"street_lamp_lighting", {})
 	var default_lamp: Dictionary = config.get("lamp", {})
-	var center: Vector2 = building.global_position + Vector2(
-		building.footprint.x * 32.0 * 0.5,
-		building.footprint.y * 32.0 * 0.5)
+	var center: Vector2 = building.global_position \
+		+ building.layer_visual_center_local()
+	var proxy_scale: float = float(building.sprite_layer_scale())
 	var range_px := maxf(float(lamp_config.get(
 		"range_px",
 		default_lamp.get("range_px", 260.0))), 1.0)
@@ -3462,19 +3638,74 @@ func _update_surface_parameters(
 				hour)
 		_surface_material_update_cursor = (
 			start_index + update_count) % surface_candidates.size()
-	if actor_world_light_material != null:
-		actor_world_light_material.set_shader_parameter(
-			"ambient_light",
-			clampf(
-				0.16
-					+ float(state.get("sun_energy", 0.0)) * 0.82
-					+ float(state.get("sky_energy", 0.0)) * 0.55,
-				0.16,
-				1.05))
-	_apply_world_lamp_lightmap_parameters(actor_world_light_material)
+	for actor_material in actor_world_light_materials:
+		if actor_material == null:
+			continue
+		_update_actor_world_light_parameters(
+			actor_material, state, sun_screen)
+	for actor_entry_value in actor_world_light_actor_entries.values():
+		var actor_entry: Dictionary = actor_entry_value
+		var actor_material := actor_entry.get(
+			"material") as ShaderMaterial
+		if actor_material == null:
+			continue
+		_update_actor_world_light_parameters(
+			actor_material, state, sun_screen)
 	_update_interior_lighting(state)
 	_update_season_grade(state)
 	_force_surface_material_update = false
+
+
+func _update_actor_world_light_parameters(
+		material: ShaderMaterial,
+		state: Dictionary,
+		sun_screen: Vector3) -> void:
+	# 与 spring_surface 玩家材质使用同一套环境光参数。
+	_set_cached_shader_parameter(
+		material,
+		"sun_shadow_texture",
+		rig.get_sun_texture() if rig != null else flat_black)
+	_set_cached_shader_parameter(
+		material,
+		"detail_sun_shadow_texture",
+		rig.get_detail_sun_texture() if rig != null else flat_black)
+	_set_cached_shader_parameter(
+		material,
+		"shadow_alpha",
+		float(state.get(
+			"direct_shadow_alpha",
+			state.get("shadow_alpha", 1.0))))
+	_apply_cloud_shadow_parameters(material)
+	_set_cached_shader_parameter(material, "sun_direction", sun_screen)
+	_set_cached_shader_parameter(
+		material,
+		"sun_color",
+		state.get("direct_color", state["sun_color"]))
+	_set_cached_shader_parameter(
+		material,
+		"sun_energy",
+		float(state.get("direct_energy", state["sun_energy"])))
+	_set_cached_shader_parameter(
+		material,
+		"sky_color",
+		state.get("sky_color", Color.WHITE))
+	_set_cached_shader_parameter(
+		material,
+		"sky_energy",
+		float(state.get("sky_energy", 0.0)))
+	_set_cached_shader_parameter(
+		material,
+		"bounce_color",
+		state.get("bounce_color", Color("#57C49A")))
+	_set_cached_shader_parameter(
+		material,
+		"bounce_energy",
+		float(state.get("bounce_energy", 0.16)))
+	_set_cached_shader_parameter(
+		material,
+		"exposure",
+		float(state.get("exposure", 1.0)))
+	_apply_world_lamp_lightmap_parameters(material)
 
 
 func _surface_update_hz_for_zoom() -> float:
@@ -3757,8 +3988,9 @@ func _moon_adjusted_light_state(
 		"night_moon_available",
 		false))
 	var sun_is_off := sun_energy <= 0.0001
+	var moon_active := sun_is_off and moon_above_horizon
 	var target_visibility := 1.0 \
-		if sun_is_off and moon_above_horizon and not hard_blocker \
+		if moon_active and not hard_blocker \
 		else 0.0
 	var hour_jump := _moon_sample_day != GameState.day \
 		or not is_finite(_moon_sample_hour) \
@@ -3767,28 +3999,47 @@ func _moon_adjusted_light_state(
 			24.0) - 12.0) > 0.5
 	_moon_sample_day = GameState.day
 	_moon_sample_hour = at_hour
-	if not moon_above_horizon or not sun_is_off:
-		# Sunrise/sunset and the geometric horizon already provide their own
-		# continuous fade. Resetting here prevents stale moonlight from
-		# appearing after a time skip or a whole daytime interval.
-		_moon_visibility = 0.0
-	else:
+	if hour_jump:
+		_moon_visibility = target_visibility
+		_moon_dawn_fade_remaining_hours = 0.0
+		_moon_dawn_fade_rate = 0.0
+	elif moon_active:
+		_moon_dawn_fade_remaining_hours = 0.0
+		_moon_dawn_fade_rate = 0.0
 		var transition_hours := 0.875 if target_visibility > 0.5 \
 			else _moon_fade_out_hours(blocker)
-		if hour_jump:
-			_moon_visibility = target_visibility
-		else:
-			_moon_visibility = move_toward(
-				_moon_visibility,
-				target_visibility,
-				_game_hours_delta(delta)
-					/ maxf(transition_hours, 0.001))
+		_moon_visibility = move_toward(
+			_moon_visibility,
+			target_visibility,
+			_game_hours_delta(delta)
+				/ maxf(transition_hours, 0.001))
+	elif _moon_visibility > 0.0001:
+		# 日出或月落时固定用 10 游戏分钟淡出月光，让曝光与天空色
+		# 从夜间状态平滑回到晨间状态，而不是单帧跳亮。
+		if _moon_dawn_fade_remaining_hours <= 0.0:
+			_moon_dawn_fade_remaining_hours = \
+				MORNING_BRIGHTEN_DURATION_HOURS
+			_moon_dawn_fade_rate = _moon_visibility \
+				/ MORNING_BRIGHTEN_DURATION_HOURS
+		var hours_delta := _game_hours_delta(delta)
+		_moon_dawn_fade_remaining_hours = maxf(
+			_moon_dawn_fade_remaining_hours - hours_delta,
+			0.0)
+		_moon_visibility = maxf(
+			_moon_visibility - _moon_dawn_fade_rate * hours_delta,
+			0.0)
+		if _moon_dawn_fade_remaining_hours <= 0.0:
+			_moon_visibility = 0.0
+			_moon_dawn_fade_rate = 0.0
+	else:
+		_moon_visibility = 0.0
+		_moon_dawn_fade_remaining_hours = 0.0
+		_moon_dawn_fade_rate = 0.0
 	_moon_visibility = clampf(_moon_visibility, 0.0, 1.0)
 	var phase_id := str(moon_state.get("moon_phase_id", ""))
 	if phase_id != "":
 		_moon_last_phase_id = phase_id
-	state["night_moon_enabled"] = sun_is_off \
-		and moon_above_horizon \
+	state["night_moon_enabled"] = moon_active \
 		and not hard_blocker \
 		and _moon_visibility > 0.0001
 	state["moon_visibility"] = _moon_visibility * cloud_light_factor
@@ -3821,8 +4072,7 @@ func _moon_adjusted_light_state(
 	state["wind_speed_mps"] = WindField.speed
 	state["effective_wind_force"] = WindField.effective_force()
 
-	var moon_mix := _moon_visibility * cloud_light_factor \
-		if sun_is_off and moon_above_horizon else 0.0
+	var moon_mix := _moon_visibility * cloud_light_factor
 	state["direct_color"] = source.get("sun_color", Color.BLACK)
 	state["direct_energy"] = sun_energy
 	state["direct_shadow_alpha"] = float(source.get("shadow_alpha", 0.0))
@@ -3834,11 +4084,18 @@ func _moon_adjusted_light_state(
 	if moon_mix <= 0.0001 or moon_state.is_empty():
 		return state
 
+	var base_direct_color: Color = state["direct_color"]
+	var base_direct_energy := float(state["direct_energy"])
+	var base_direct_shadow_alpha := float(state["direct_shadow_alpha"])
+	var base_direct_shadow_softness := float(state["direct_shadow_softness"])
+	var base_direct_direction: Vector3 = state["direct_screen_direction"]
 	var moon_sky_color: Color = moon_state.get("sky_color", Color.BLACK)
 	var moon_bounce_color: Color = moon_state.get(
 		"bounce_color",
 		Color("#243549"))
 	var moon_color: Color = moon_state.get("moon_color", Color.BLACK)
+	var moon_direction: Vector3 = moon_state.get(
+		"moon_direction", sun_screen)
 	state["sky_color"] = (source.get(
 		"sky_color",
 		Color.BLACK) as Color).lerp(moon_sky_color, moon_mix)
@@ -3859,19 +4116,26 @@ func _moon_adjusted_light_state(
 		float(source.get("bounce_energy", 0.002)),
 		float(moon_state.get("bounce_energy", 0.01)),
 		moon_mix)
-	state["direct_color"] = moon_color
-	state["direct_energy"] = moon_effective_energy
-	state["direct_shadow_alpha"] = float(moon_state.get(
-		"shadow_alpha",
-		0.0)) * _moon_visibility * cloud_light_factor
+	state["direct_color"] = base_direct_color.lerp(
+		moon_color, moon_mix)
+	state["direct_energy"] = lerpf(
+		base_direct_energy,
+		float(moon_state.get("moon_energy", 0.0)),
+		moon_mix)
+	state["direct_shadow_alpha"] = lerpf(
+		base_direct_shadow_alpha,
+		float(moon_state.get("shadow_alpha", 0.0)),
+		moon_mix)
 	state["direct_shadow_softness"] = lerpf(
-		float(source.get("shadow_softness", 1.0)),
+		base_direct_shadow_softness,
 		float(moon_state.get("shadow_softness", 1.0)),
 		moon_mix)
-	state["direct_screen_direction"] = moon_state.get(
-		"moon_direction",
-		sun_screen)
-	state["direct_kind"] = "moon"
+	var blended_direction := base_direct_direction.lerp(
+		moon_direction, moon_mix)
+	state["direct_screen_direction"] = blended_direction.normalized() \
+		if blended_direction.length_squared() > 0.0001 \
+		else base_direct_direction
+	state["direct_kind"] = "moon" if moon_mix >= 0.5 else "sun"
 	return state
 
 
@@ -3921,6 +4185,8 @@ func set_moon_phase_override(phase_index: int) -> void:
 	_moon_sample_day = -1
 	_moon_sample_hour = -INF
 	_moon_visibility = 0.0
+	_moon_dawn_fade_remaining_hours = 0.0
+	_moon_dawn_fade_rate = 0.0
 	last_shadow_key = ""
 
 
@@ -4282,14 +4548,7 @@ func _update_interior_lighting(
 		material.set_shader_parameter("lamp_shadow_strength", 0.0)
 
 
-func _set_material_parameters(
-		material: ShaderMaterial,
-		state: Dictionary,
-		sun_screen: Vector3,
-		lamp_state: Dictionary,
-		_viewport_size: Vector2,
-		hour: float,
-		world_lamp_only: bool = false) -> void:
+func _apply_cloud_shadow_parameters(material: ShaderMaterial) -> void:
 	var cloud_settings: Dictionary = WorldWeather.config.get(
 		"cloud_shadow",
 		{})
@@ -4333,6 +4592,17 @@ func _set_material_parameters(
 		material,
 		"cloud_hole_amount",
 		float(cloud_shadow_tuning.get("large_hole_amount", 1.0)))
+
+
+func _set_material_parameters(
+		material: ShaderMaterial,
+		state: Dictionary,
+		sun_screen: Vector3,
+		lamp_state: Dictionary,
+		_viewport_size: Vector2,
+		hour: float,
+		world_lamp_only: bool = false) -> void:
+	_apply_cloud_shadow_parameters(material)
 	_set_sky_reflection_parameters(material)
 	_set_cached_shader_parameter(material, "sun_direction", sun_screen)
 	_set_cached_shader_parameter(
@@ -4861,14 +5131,86 @@ func _game_hours_delta(delta: float) -> float:
 		/ maxf(GameClock.cycle_length_seconds, 0.001)
 
 
+func _morning_brighten_adjusted_state(
+		state: Dictionary,
+		delta: float) -> Dictionary:
+	if _morning_brighten_remaining_hours <= 0.0 \
+			or _morning_fade_from_state.is_empty() \
+			or state.is_empty():
+		return state
+	_morning_brighten_remaining_hours = maxf(
+		_morning_brighten_remaining_hours - _game_hours_delta(delta),
+		0.0)
+	var duration := maxf(MORNING_BRIGHTEN_DURATION_HOURS, 0.001)
+	var progress := clampf(
+		1.0 - _morning_brighten_remaining_hours / duration,
+		0.0,
+		1.0)
+	var blend := smoothstep(0.0, 1.0, progress)
+	var from_state := _morning_fade_from_state
+	var blended := state.duplicate()
+	for key in [
+			"sky_color",
+			"sun_color",
+			"bounce_color",
+			"direct_color",
+		]:
+		if from_state.has(key) and state.has(key):
+			blended[key] = (from_state[key] as Color).lerp(
+				state[key] as Color, blend)
+	for key in [
+			"sky_energy",
+			"sun_energy",
+			"exposure",
+			"bounce_energy",
+			"shadow_alpha",
+			"shadow_softness",
+			"direct_energy",
+			"direct_shadow_alpha",
+			"direct_shadow_softness",
+			"moon_visibility",
+			"moon_energy",
+		]:
+		if from_state.has(key) and state.has(key):
+			blended[key] = lerpf(
+				float(from_state[key]),
+				float(state[key]),
+				blend)
+	if from_state.has("direct_screen_direction") \
+			and state.has("direct_screen_direction"):
+		var from_direction: Vector3 = from_state["direct_screen_direction"]
+		var target_direction: Vector3 = state["direct_screen_direction"]
+		var direction := from_direction.lerp(target_direction, blend)
+		blended["direct_screen_direction"] = direction.normalized() \
+			if direction.length_squared() > 0.0001 else target_direction
+	blended["direct_kind"] = str(
+		from_state.get("direct_kind", "sun")
+		if blend < 0.5 else state.get("direct_kind", "sun"))
+	if _morning_brighten_remaining_hours <= 0.0:
+		_morning_fade_from_state.clear()
+	return blended
+
+
 func _on_game_time_skipped(game_hours: float) -> void:
 	var hours := maxf(game_hours, 0.0)
 	if hours <= 0.0:
 		return
+	if GameClock.settle_24_done \
+			and GameClock.current_hour() >= 24.0 \
+			and not _last_adjusted_light_state.is_empty():
+		_morning_fade_from_state = _last_adjusted_light_state.duplicate(
+			true)
+		_morning_brighten_remaining_hours = \
+			MORNING_BRIGHTEN_DURATION_HOURS
+	else:
+		_morning_fade_from_state.clear()
+		_morning_brighten_remaining_hours = 0.0
 	# Moon visibility is a short temporal mix, not a physical phase value.
 	# Rebuild it after skipped time instead of carrying a stale full-brightness
 	# state into a later night.
 	_moon_visibility = 0.0
+	_moon_dawn_fade_remaining_hours = 0.0
+	_moon_dawn_fade_rate = 0.0
 	var equivalent_seconds := hours * GameClock.cycle_length_seconds / 24.0
 	_rain_time += equivalent_seconds
 	_fog_time += equivalent_seconds
@@ -6763,6 +7105,15 @@ func _sync_actor_proxies() -> String:
 	var sun_seen: Dictionary = {}
 	var actor_entries: Array[Dictionary] = []
 	var signature_parts: Array[String] = []
+	for actor_key in actor_world_light_actor_entries.keys():
+		if actor_key == null or not is_instance_valid(actor_key):
+			var stale_entry: Dictionary = \
+				actor_world_light_actor_entries[actor_key]
+			var stale_material := stale_entry.get(
+				"material") as ShaderMaterial
+			if stale_material != null:
+				_clear_shader_parameter_cache(stale_material)
+			actor_world_light_actor_entries.erase(actor_key)
 	var viewport_rect := _lamp_viewport_world_rect()
 	if camera != null:
 		viewport_rect = viewport_rect.grow(World.CELL)
@@ -6776,14 +7127,18 @@ func _sync_actor_proxies() -> String:
 		if sprite == null:
 			continue
 		if node.get("_inside_building") != null:
-			if sprite.material == actor_world_light_material:
+			if _is_actor_world_light_material(sprite.material):
 				sprite.material = null
 			continue
 		var foot := sprite.to_global(Vector2(0.0, sprite.get_rect().end.y))
 		if not viewport_rect.has_point(foot):
 			continue
-		if sprite.material == null:
-			sprite.material = actor_world_light_material
+		if sprite.material == null \
+				or _is_actor_world_light_material(sprite.material):
+			var target_material := _ensure_actor_world_light_material(
+				node, sprite)
+			if sprite.material != target_material:
+				sprite.material = target_material
 		actor_entries.append({
 			"actor": node,
 			"sprite": sprite,
@@ -6867,9 +7222,9 @@ func _add_building_proxies(building: Building) -> void:
 	var proxy_path := str(layers.get("shadow_proxy", ""))
 	if proxy_path == "" or not ResourceLoader.exists(proxy_path):
 		return
-	var center: Vector2 = building.global_position + Vector2(
-		building.footprint.x * 32.0 * 0.5,
-		building.footprint.y * 32.0 * 0.5)
+	var center: Vector2 = building.global_position \
+		+ building.layer_visual_center_local()
+	var proxy_scale := building.sprite_layer_scale()
 	var is_street_lamp := \
 		str(building.data.get("lighting_kind", "")) == "street_lamp"
 	var height_scale := 1.0
@@ -6889,7 +7244,8 @@ func _add_building_proxies(building: Building) -> void:
 		not is_street_lamp,
 		1,
 		lamp_layer,
-		building)
+		building,
+		proxy_scale)
 	if is_street_lamp:
 		rig.add_street_lamp_pole_proxy(center, lamp_layer, building)
 
@@ -6948,9 +7304,9 @@ func _rebuild_proxies() -> void:
 		var proxy_path := str(layers.get("shadow_proxy", ""))
 		if proxy_path == "" or not ResourceLoader.exists(proxy_path):
 			continue
-		var center: Vector2 = building.global_position + Vector2(
-			building.footprint.x * 32.0 * 0.5,
-			building.footprint.y * 32.0 * 0.5)
+		var center: Vector2 = building.global_position \
+			+ building.layer_visual_center_local()
+		var proxy_scale: float = float(building.sprite_layer_scale())
 		var is_street_lamp := \
 			str(building.data.get("lighting_kind", "")) == "street_lamp"
 		var height_scale := 1.0
@@ -6968,7 +7324,8 @@ func _rebuild_proxies() -> void:
 			not is_street_lamp,
 			1,
 			int(street_lamp_occlusion_layers.get(building, 1)),
-			building)
+			building,
+			proxy_scale)
 		if is_street_lamp:
 			rig.add_street_lamp_pole_proxy(
 				center,

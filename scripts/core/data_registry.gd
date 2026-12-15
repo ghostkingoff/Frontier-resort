@@ -14,6 +14,10 @@ const ATTRIBUTES_PATH := "res://data/attributes.json"
 const EXPLORATION_PATH := "res://data/exploration.json"
 const EVENTS_PATH := "res://data/exploration_events.json"
 const TERRAINS_PATH := "res://data/terrains.json"
+const PLACEHOLDER_BUILDING_ATLAS_PREFIX := "res://art/placeholder/"
+const SHOP_SMALL_TEST_ASSET_ROOT := \
+	"res://art/characters/buildings/shop_small"
+const SHOP_SMALL_TEST_FOOTPRINT_PX := Vector2(192.0, 128.0)
 
 var categories: Dictionary = {}
 var category_order: Array = []
@@ -67,8 +71,64 @@ func _load_buildings() -> void:
 		if not buildings.has(id):
 			building_order.append(id)
 		buildings[id] = item
+	_apply_placeholder_building_test_visuals()
 	_check_shadowed_buildings(raw, extra)
 	print("[DataRegistry] 建筑 %d 种，分类 %d 个" % [building_order.size(), category_order.size()])
+
+
+func _apply_placeholder_building_test_visuals() -> void:
+	var replaced := 0
+	for id in building_order:
+		var building: Dictionary = buildings.get(id, {})
+		var sprite: Dictionary = building.get("sprite", {})
+		var atlas := str(sprite.get("atlas", ""))
+		if not atlas.begins_with(PLACEHOLDER_BUILDING_ATLAS_PREFIX):
+			continue
+		var lighting_kind := str(building.get("lighting_kind", ""))
+		if lighting_kind in ["street_lamp", "pine"]:
+			continue
+		var footprint: Array = building.get("footprint", [4, 4])
+		var width := maxi(int(footprint[0]) if footprint.size() > 0 else 4, 1)
+		var height := maxi(int(footprint[1]) if footprint.size() > 1 else 4, 1)
+		building["sprite_layers"] = _scaled_shop_small_layers(width, height)
+		replaced += 1
+	if replaced > 0:
+		print("[DataRegistry] 占位建筑临时替换为等比缩放小超市外观：%d 栋" % replaced)
+
+
+func _scaled_shop_small_layers(width: int, height: int) -> Dictionary:
+	var footprint_px := Vector2(
+		float(width) * 32.0,
+		float(height) * 32.0)
+	var scale := minf(
+		footprint_px.x / SHOP_SMALL_TEST_FOOTPRINT_PX.x,
+		footprint_px.y / SHOP_SMALL_TEST_FOOTPRINT_PX.y)
+	scale = maxf(scale, 0.01)
+	var scaled_size := SHOP_SMALL_TEST_FOOTPRINT_PX * scale
+	var render_offset := Vector2(
+		(footprint_px.x - scaled_size.x) * 0.5,
+		footprint_px.y - scaled_size.y)
+	var root := SHOP_SMALL_TEST_ASSET_ROOT
+	return {
+		"ground": root + "/layers/layer.png",
+		"wall": root + "/layers/wall.png",
+		"roof": root + "/layers/roof.png",
+		"interior": root + "/layers/interior.png",
+		"wall_normal": root + "/lighting/wall_n.png",
+		"wall_specular": root + "/lighting/wall_s.png",
+		"wall_occlusion": root + "/lighting/wall_o.png",
+		"roof_normal": root + "/lighting/roof_n.png",
+		"roof_specular": root + "/lighting/roof_s.png",
+		"roof_occlusion": root + "/lighting/roof_o.png",
+		"wall_region_px": [32, 150, 192, 90],
+		"origin": [32, 112],
+		"canvas": [256, 256],
+		"wall_foot_y_px": 240.0,
+		"visual_bounds_px": [32, 112, 192, 128],
+		"scale": scale,
+		"render_offset": [render_offset.x, render_offset.y],
+		"shadow_proxy": root + "/shadow_proxy.glb",
+	}
 
 
 func _check_shadowed_buildings(main: Dictionary, extra: Dictionary) -> void:

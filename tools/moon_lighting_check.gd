@@ -223,6 +223,106 @@ func _ready() -> void:
 		float(restored.get("moon_energy", 0.0)),
 	])
 
+	WorldWeather.clear_weather_events()
+	var dawn_profile: Dictionary = lighting.season_light_profile.current_profile()
+	var horizon_hour := float(dawn_profile.get(
+		"sunrise_horizon_hour",
+		float(dawn_profile.get("sunrise_hour", 6.0))))
+	var fade_hours := 10.0 / 60.0
+	var before_horizon: Dictionary = lighting._sample_light_state(
+		horizon_hour - 0.001)
+	var middle_dawn_hour := horizon_hour + fade_hours * 0.5
+	var end_dawn_hour := horizon_hour + fade_hours
+	var middle_dawn: Dictionary = lighting._sample_light_state(
+		middle_dawn_hour)
+	var end_dawn: Dictionary = lighting._sample_light_state(end_dawn_hour)
+	var middle_raw: Dictionary = lighting.season_light_profile.sample_phase_values(
+		middle_dawn_hour, dawn_profile)
+	var end_raw: Dictionary = lighting.season_light_profile.sample_phase_values(
+		end_dawn_hour, dawn_profile)
+	var sunrise_fade_ok := is_zero_approx(float(
+			before_horizon.get("sun_energy", -1.0))) \
+		and is_equal_approx(
+			float(middle_dawn.get("sun_energy", 0.0)),
+			float(middle_raw.get("sun_energy", 0.0)) * 0.5) \
+		and is_equal_approx(
+			float(end_dawn.get("sun_energy", 0.0)),
+			float(end_raw.get("sun_energy", 0.0))) \
+		and float(end_dawn.get("sun_energy", 0.0)) > 0.0
+	checks.append("日出太阳能量从地平线起用 10 游戏分钟渐亮：%s（地平线 %.3f，0→%.3f→%.3f）" % [
+		str(sunrise_fade_ok),
+		horizon_hour,
+		float(middle_dawn.get("sun_energy", 0.0)),
+		float(end_dawn.get("sun_energy", 0.0)),
+	])
+
+	lighting._moon_visibility = 1.0
+	lighting._moon_dawn_fade_remaining_hours = 0.0
+	lighting._moon_dawn_fade_rate = 0.0
+	lighting._moon_sample_day = GameState.day
+	lighting._moon_sample_hour = 11.99
+	var dawn_fade_sequence: Array[float] = []
+	var final_dawn_state: Dictionary = {}
+	for _step in range(5):
+		final_dawn_state = lighting._moon_adjusted_light_state(
+			base_noon, 12.0, 2.0)
+		dawn_fade_sequence.append(float(
+			final_dawn_state.get("moon_visibility", 0.0)))
+	var expected_fade_sequence := [0.8, 0.6, 0.4, 0.2, 0.0]
+	var dawn_visibility_ok := true
+	for index in range(expected_fade_sequence.size()):
+		dawn_visibility_ok = dawn_visibility_ok \
+			and is_equal_approx(
+				dawn_fade_sequence[index],
+				float(expected_fade_sequence[index]))
+	var moon_dawn_fade_ok := dawn_visibility_ok \
+		and str(final_dawn_state.get("direct_kind", "")) == "sun" \
+		and is_equal_approx(
+			float(final_dawn_state.get("exposure", 0.0)),
+			float(base_noon.get("exposure", 0.0)))
+	checks.append("日出月光固定用 10 游戏分钟淡出，结束后平滑回到白天曝光：%s（%s）" % [
+		str(moon_dawn_fade_ok),
+		str(dawn_fade_sequence),
+	])
+
+	var morning_from := {
+		"exposure": 0.12,
+		"sky_energy": 0.002,
+		"sky_color": Color("#101724"),
+		"sun_energy": 0.0,
+		"direct_energy": 0.0,
+		"direct_color": Color.BLACK,
+		"direct_screen_direction": Vector3(0.0, 0.0, -1.0),
+		"direct_kind": "moon",
+	}
+	var morning_target := {
+		"exposure": 0.42,
+		"sky_energy": 0.22,
+		"sky_color": Color("#68757F"),
+		"sun_energy": 0.0,
+		"direct_energy": 0.0,
+		"direct_color": Color.BLACK,
+		"direct_screen_direction": Vector3(-0.8, 0.0, 0.2),
+		"direct_kind": "sun",
+	}
+	lighting._morning_fade_from_state = morning_from.duplicate(true)
+	lighting._morning_brighten_remaining_hours = fade_hours
+	var morning_mid: Dictionary = lighting._morning_brighten_adjusted_state(
+		morning_target, 5.0)
+	var morning_end: Dictionary = lighting._morning_brighten_adjusted_state(
+		morning_target, 5.0)
+	var morning_fade_ok: bool = is_equal_approx(
+			float(morning_mid.get("exposure", 0.0)), 0.27) \
+		and is_equal_approx(
+			float(morning_end.get("exposure", 0.0)), 0.42) \
+		and lighting._morning_brighten_remaining_hours <= 0.001
+	checks.append("跨夜进入 6 点时环境光固定用 10 游戏分钟从夜间过渡到晨间：%s（%.2f→%.2f→%.2f）" % [
+		str(morning_fade_ok),
+		float(morning_from["exposure"]),
+		float(morning_mid.get("exposure", 0.0)),
+		float(morning_end.get("exposure", 0.0)),
+	])
+
 	lighting.free()
 	GameState.day = day_backup
 	GameClock.progress = progress_backup

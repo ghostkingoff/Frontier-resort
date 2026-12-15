@@ -183,7 +183,8 @@ func add_building_proxy(
 		include_in_building_mask: bool = true,
 		proxy_layers: int = 1,
 		lamp_proxy_layers: int = 1,
-		owner_key: Variant = null) -> bool:
+		owner_key: Variant = null,
+		uniform_scale: float = 1.0) -> bool:
 	if resource_path == "" or not ResourceLoader.exists(resource_path):
 		push_warning("[LightingRig3D] Missing shadow proxy: %s" % resource_path)
 		return false
@@ -211,6 +212,7 @@ func add_building_proxy(
 		if proxy == null:
 			continue
 		proxy.position = Vector3(center.x, 0.0, center.y)
+		proxy.scale *= maxf(uniform_scale, 0.01)
 		proxy.scale.y *= height_scale
 		_set_shadow_only(proxy)
 		_set_instance_layers(proxy, int(pass_entry["layers"]))

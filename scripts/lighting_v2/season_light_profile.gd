@@ -1,6 +1,7 @@
 extends RefCounted
 
 const CONFIG_PATH := "res://data/lighting_v2/season_environment.json"
+const MORNING_BRIGHTEN_DURATION_HOURS := 10.0 / 60.0
 const NUMERIC_PHASE_KEYS := [
 	"sky_energy",
 	"sun_energy",
@@ -120,7 +121,10 @@ func current_profile() -> Dictionary:
 		"shadow_softness": _phase_value(
 			noon_phase, "shadow_softness", 0.28),
 	}
-	profile["phase_windows"] = phase_windows(profile)
+	var profile_windows := phase_windows(profile)
+	profile["phase_windows"] = profile_windows
+	profile["sunrise_horizon_hour"] = _sunrise_horizon_hour(
+		profile, profile_windows)
 	return profile
 
 
@@ -128,7 +132,16 @@ func sample_light_state(at_hour: float, profile: Dictionary) -> Dictionary:
 	if profile.is_empty():
 		return {}
 	var values := sample_phase_values(at_hour, profile)
-	var sun_energy := float(values.get("sun_energy", 0.0))
+	var sunrise_horizon := float(profile.get(
+		"sunrise_horizon_hour",
+		profile.get("sunrise_hour", 6.0)))
+	var normalized_hour := fposmod(at_hour, 24.0)
+	var morning_transition := smoothstep(
+		sunrise_horizon,
+		sunrise_horizon + MORNING_BRIGHTEN_DURATION_HOURS,
+		normalized_hour)
+	var sun_energy := float(values.get("sun_energy", 0.0)) \
+		* morning_transition
 	if float(values.get("sun_elevation_degrees", -90.0)) <= 0.0:
 		sun_energy = 0.0
 	return {
@@ -301,6 +314,46 @@ func sunrise_transition(
 		sunrise,
 		sunrise + maxf(duration_hours, 0.001),
 		at_hour)
+
+
+func _sunrise_horizon_hour(
+		profile: Dictionary,
+		windows: Array) -> float:
+	var sunrise_window := _phase_by_id(windows, "sunrise")
+	var fallback := float(profile.get("sunrise_hour", 6.0))
+	if sunrise_window.is_empty():
+		return fallback
+	var start_hour := float(sunrise_window.get("start_hour", fallback))
+	var end_hour := float(sunrise_window.get(
+		"end_hour", start_hour + 0.6))
+	if end_hour <= start_hour:
+		end_hour += 24.0
+	var minimum_elevation := float(sunrise_window.get(
+		"sun_elevation_min_deg", -0.8))
+	var maximum_elevation := float(sunrise_window.get(
+		"sun_elevation_max_deg", 6.0))
+	if maximum_elevation <= minimum_elevation:
+		return fposmod(start_hour, 24.0)
+	var elevation_fraction := clampf(
+		-minimum_elevation / (maximum_elevation - minimum_elevation),
+		0.0,
+		1.0)
+	var progress := _inverse_smoothstep(elevation_fraction)
+	return fposmod(
+		lerpf(start_hour, end_hour, progress),
+		24.0)
+
+
+func _inverse_smoothstep(value: float) -> float:
+	var low := 0.0
+	var high := 1.0
+	for _index in range(12):
+		var middle := (low + high) * 0.5
+		if smoothstep(0.0, 1.0, middle) < value:
+			low = middle
+		else:
+			high = middle
+	return (low + high) * 0.5
 
 
 func _parse_phases(raw: Array) -> Array:
